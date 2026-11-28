@@ -1,0 +1,8 @@
+{
+  "//": "Node-side tooling (scenario CLI, Vitest config). Node types are allowed here only.",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["cli/**/*.ts", "vitest.config.ts"]
+}

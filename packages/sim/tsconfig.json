@@ -1,0 +1,5 @@
+{
+  "//": "The engine itself: ES2022 only, no DOM and no Node types.",
+  "extends": "../../tsconfig.base.json",
+  "include": ["src/**/*.ts"]
+}
