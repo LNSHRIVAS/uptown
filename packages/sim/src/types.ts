@@ -33,6 +33,13 @@ export interface ComponentSpec {
   readonly serviceTimeMs: number;
   /** Cost of running one instance for an hour. */
   readonly costPerInstanceHour: number;
+  /**
+   * Requests that can wait in the node's queue (shared by all instances).
+   * Arrivals that do not fit are dropped as errors. A whole number ≥ 0.
+   */
+  readonly queueCapacity: number;
+  /** A request that would wait longer than this fails as a timeout, in ms. */
+  readonly timeoutMs: number;
 }
 
 /** A placed component in the data center: a spec and how many instances run it. */
@@ -87,6 +94,12 @@ export interface Sim {
   /** Ticks completed so far. */
   readonly tick: number;
   readonly rng: RngState;
+  /**
+   * Requests waiting in each node's queue at the end of the last tick, by
+   * request type, keyed by node id. Only overload (or draining after it)
+   * leaves a backlog; below saturation queueing is steady-state and empty here.
+   */
+  readonly queues: Readonly<Record<string, TrafficMix>>;
 }
 
 /** One node's metrics for one tick. */
@@ -100,7 +113,10 @@ export interface NodeMetrics {
   readonly errorRate: number;
   /** ρ = λ / (c × μ). Can exceed 1 when overloaded. */
   readonly utilization: number;
-  /** Requests waiting in this node's queue. */
+  /**
+   * Requests waiting in this node's queue: the backlog when overloaded,
+   * otherwise the steady-state mean λ × Wq (Little's law).
+   */
   readonly queueDepth: number;
   /** Median response time, ms. */
   readonly p50Ms: number;

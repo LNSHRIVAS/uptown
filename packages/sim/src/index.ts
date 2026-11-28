@@ -4,7 +4,15 @@
 // - No imports from rendering, DOM, React, Three.js or Node.
 // - No Math.random(): use the seeded RNG.
 // - No magic numbers: defaults live in @uptown/content with a source.
+export { componentSpecFromContent } from "./content";
 export { createSim, run, step } from "./engine";
+export {
+  latencyPercentileMs,
+  sakasegawaWaitMs,
+  serveQueue,
+  type QueueInput,
+  type QueueResult,
+} from "./queue";
 export {
   createRng,
   nextFloat,

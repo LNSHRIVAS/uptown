@@ -8,6 +8,8 @@ const spec: ComponentSpec = {
   throughputPerInstance: 100,
   serviceTimeMs: 10,
   costPerInstanceHour: 1,
+  queueCapacity: 100,
+  timeoutMs: 1_000,
 };
 
 function node(id: string, instances = 1): NodeInstance {
@@ -128,12 +130,17 @@ describe("validateTopology", () => {
     }
   });
 
-  it("rejects specs with non-positive throughput or negative service time or cost", () => {
+  it("rejects specs with bad throughput, service time, cost, queue capacity or timeout", () => {
     const bad: Partial<ComponentSpec>[] = [
       { throughputPerInstance: 0 },
       { throughputPerInstance: Number.POSITIVE_INFINITY },
       { serviceTimeMs: -1 },
       { costPerInstanceHour: -1 },
+      { queueCapacity: -1 },
+      { queueCapacity: 2.5 },
+      { queueCapacity: Number.POSITIVE_INFINITY },
+      { timeoutMs: 0 },
+      { timeoutMs: Number.NaN },
     ];
     for (const override of bad) {
       const t: Topology = {

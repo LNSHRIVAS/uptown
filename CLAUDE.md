@@ -56,8 +56,14 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     bounded queue => excess is dropped as errors; requests whose wait exceeds
     the timeout count as errors
   - forward served rate downstream
-- **p99 latency** approximation: treat response time as exponential, so
-  p99 ≈ W × ln(100). Document any change to this.
+- **Latency percentiles**: service time S is taken as fixed and only the
+  queueing delay as exponential with mean Wq, so
+  pX = S + Wq × ln(1 / (1 − q)): p50 = S + Wq·ln2, p99 = S + Wq·ln100.
+  An idle node reports p99 ≈ S. Successful requests never wait past the
+  timeout, so the queueing part is capped at it. Document any change to this.
+- **Queue state**: each node's backlog (requests waiting, by request type) is
+  carried in `Sim.queues` between ticks as plain immutable data, so overload
+  builds up over time and drains afterwards.
 - **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
   utilization, queueDepth, p50, p99, cost}, plus system totals.
 

@@ -50,6 +50,16 @@ export function validateTopology(topology: Topology): void {
         `Spec "${spec.id}" (node "${node.id}") must have a non-negative costPerInstanceHour, got ${spec.costPerInstanceHour}`,
       );
     }
+    if (!Number.isInteger(spec.queueCapacity) || spec.queueCapacity < 0) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") must have a whole-number queueCapacity ≥ 0, got ${spec.queueCapacity}`,
+      );
+    }
+    if (!Number.isFinite(spec.timeoutMs) || spec.timeoutMs <= 0) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") must have a positive, finite timeoutMs, got ${spec.timeoutMs}`,
+      );
+    }
   }
 
   for (const edge of topology.edges) {
