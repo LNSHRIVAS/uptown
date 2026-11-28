@@ -1,0 +1,14 @@
+{
+  "name": "@uptown/content",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Uptown game data: component specs, services, levels, events. Every numeric default cites a source.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
