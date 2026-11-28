@@ -4,6 +4,13 @@
 // - No imports from rendering, DOM, React, Three.js or Node.
 // - No Math.random(): use the seeded RNG.
 // - No magic numbers: defaults live in @uptown/content with a source.
-//
-// The engine itself is Milestone 1 work.
-export {};
+export { createSim, run, step } from "./engine";
+export {
+  createRng,
+  nextFloat,
+  nextUint32,
+  type RngDraw,
+  type RngState,
+} from "./rng";
+export { TopologyError, topologicalOrder, validateTopology } from "./topology";
+export * from "./types";

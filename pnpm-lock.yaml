@@ -27,6 +27,10 @@ importers:
   packages/content: {}
 
   packages/sim:
+    dependencies:
+      '@uptown/content':
+        specifier: workspace:*
+        version: link:../content
     devDependencies:
       '@types/node':
         specifier: ^22.20.7
