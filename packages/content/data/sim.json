@@ -1,0 +1,6 @@
+{
+  "ticksPerSecond": {
+    "value": 10,
+    "source": "Uptown design decision (CLAUDE.md, Simulation model): a 100 ms step resolves second-scale queue build-up while staying cheap enough to run every frame in a Web Worker"
+  }
+}
