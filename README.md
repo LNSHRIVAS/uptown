@@ -67,14 +67,18 @@ pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-ok.j
 pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-melts.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/load-balancer-three-servers.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json
+# several files run one after another, e.g. before and after a cache:
+pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json packages/content/scenarios/database-cascade-cache.json
 ```
 
-| Scenario                      | What it shows                                                                                                     |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                       |
-| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                |
-| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back |
-| `database-cascade`            | three app servers saturate because each request waits on a database that itself stays near 72% utilization        |
+| Scenario                      | What it shows                                                                                                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                             |
+| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                      |
+| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back       |
+| `database-cascade`            | three app servers saturate because each request waits on a database that itself stays near 72% utilization              |
+| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~16%, nothing fails             |
+| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns |
 
 Scenario paths are relative to the repo root. (The runner resolves the path
 against the directory you invoked pnpm from, so run it from the root.)
@@ -120,8 +124,10 @@ queue is filling, requests are still waiting and count in neither.
   - [x] Load balancer component, unhealthy (down) targets, and multi-node
         example scenarios: an outage behind a load balancer, and a database
         cascade
-- **M2. Full component set in the sim with cited specs:** cache, database,
-  CDN, queue (the load balancer landed in M1). Requirement checks (e.g. transactions).
+- **M2. Full component set in the sim with cited specs:** database,
+  CDN, queue (the load balancer landed in M1).
+  - [x] Cache (Redis): outcome routing by hit rate, fail-open when down,
+        before/after scenarios on the database cascade Requirement checks (e.g. transactions).
 - **M3. Data center view:** `packages/game` (Vite + React + R3F), sim in a Web
   Worker via Comlink, Zustand, place and wire components, engineer metrics
   panel.
