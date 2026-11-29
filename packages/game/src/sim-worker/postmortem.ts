@@ -34,7 +34,9 @@ export function formatMs(ms: number | null): string {
 
 export function formatPercent(share: number): string {
   const pct = share * 100;
-  if (pct > 0 && pct < 1) return `${pct.toFixed(1)}%`;
+  // One decimal under 10%, where rounding would hide a goal's line (1%).
+  if (pct > 0 && pct < 10 && Math.abs(pct - Math.round(pct)) >= 0.05)
+    return `${pct.toFixed(1)}%`;
   return `${Math.round(pct)}%`;
 }
 
@@ -263,7 +265,9 @@ export function whatHelped(
     const p99After = mean(after.map(p99Of));
     const errBefore = mean(before.map(errorShare));
     const errAfter = mean(after.map(errorShare));
-    const at = clockLabel(before.at(-1)!.minute);
+    const at = clockLabel(
+      rules.day.startMinute + ev.second * rules.day.minutesPerSecond,
+    );
     const what = ev.text.charAt(0).toUpperCase() + ev.text.slice(1);
     if (errBefore > rules.maxErrorShare && errAfter < errBefore / 2) {
       out.push(

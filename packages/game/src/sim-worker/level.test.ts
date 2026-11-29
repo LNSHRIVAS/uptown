@@ -208,7 +208,7 @@ describe("a day at the bakery", () => {
       r.timeline.some((e) => e.text === "You set app to 4 instances."),
     ).toBe(true);
     expect(r.helped[0]).toMatch(
-      /^Set app to 4 instances at \d\d:\d\d: failures fell from \d+% to /,
+      /^Set app to 4 instances at \d\d:\d\d: failures fell from [\d.]+% to /,
     );
   });
 
