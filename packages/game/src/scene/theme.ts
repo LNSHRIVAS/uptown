@@ -46,8 +46,8 @@ const kinds = {
   },
   cache: {
     silhouette: "puck",
-    color: "#e76f6f",
-    accent: "#ffe1dc",
+    color: "#2f9e9a",
+    accent: "#d6f3f1",
     unit: [1.0, 0.32, 1.0],
     stacking: "up",
     gap: 0.06,
@@ -110,12 +110,17 @@ export const theme = {
     gap: 0.14,
   } as KindStyle,
   layout: {
-    /** One grid cell of a scenario "position", in world units. */
-    cell: { x: 4.5, z: 3.4 },
+    /**
+     * One step of a scenario "position", in floor grid cells: a column
+     * (downstream) is `flow` cells along one floor diagonal, a row is
+     * `row` cells along the other, so nodes sit on grid corners and the
+     * flow runs straight across the screen.
+     */
+    cell: { flow: 4, row: 3 },
     /** Instances drawn before the rest collapse into a "×N" badge. */
     maxUnitsShown: 4,
-    /** Ground beyond the outermost nodes. */
-    groundMargin: 3,
+    /** Floor beyond the outermost nodes, in world units (it runs off screen). */
+    groundMargin: 14,
     /** Rounding radius of the blocks. */
     cornerRadius: 0.08,
   },
@@ -140,13 +145,15 @@ export const theme = {
     distance: 60,
     /** Pixels per world unit. */
     minZoom: 12,
-    maxZoom: 140,
-    /** Share of the viewport left empty around the fitted layout. */
-    fitPadding: 0.12,
-    /** How far past the outermost nodes the view may be panned. */
-    panMargin: 4,
+    maxZoom: 90,
+    /** Pixels kept clear on every side when fitting the nodes to the view. */
+    fitPaddingPx: 48,
+    /** World units around each node centre the fit keeps in view (its blocks). */
+    fitNodeRadius: 1.3,
     /** Height the fit allows for above the ground (tallest block + label). */
-    fitHeight: 2.5,
+    fitHeight: 2.6,
+    /** How far past the outermost nodes the view may be panned, world units. */
+    panMargin: 3,
   },
   lighting: {
     ambient: 1.5,

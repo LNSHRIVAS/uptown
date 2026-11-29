@@ -1,13 +1,20 @@
 // Scenario → scene layout: where the data center view puts each node, its
-// instances and its cables. Pure functions of the scenario's wiring (the
-// worker's DataCenterMap) and the theme, so they are tested without a
-// renderer. Nothing here reads the simulation's numbers: that would be game
-// logic, and the view only draws (CLAUDE.md principle 1).
+// instances and its cables, and how the camera fits them. Pure functions of
+// the scenario's wiring (the worker's DataCenterMap) and the theme, so they
+// are tested without a renderer. Nothing here reads the simulation's
+// numbers: that would be game logic, and the view only draws (CLAUDE.md
+// principle 1).
 //
-// World axes: x grows downstream (entry on the left of the view, data
-// stores on the right), z grows towards the viewer (the next row), y is up.
-// A scenario "position" {x, y} is in grid cells: world x = x × cell.x,
-// world z = y × cell.z.
+// Two frames:
+// - The plan, (u, v) in world units: u grows downstream, v to the next row.
+//   The isometric camera sees u as straight left to right on screen and v
+//   as straight down, so a column of nodes lines up perpendicular to the
+//   flow. A scenario "position" {x, y} is in plan steps: u = x × flow × √2,
+//   v = y × row × √2 (theme.layout.cell, in floor grid cells).
+// - The world, (x, y, z), y up: the plan turned 45° so the blocks and the
+//   floor grid stay square to the world axes, as in any isometric game:
+//   x = (u + v) / √2, z = (v − u) / √2. A node therefore sits on a grid
+//   corner and a cable runs along the grid's diagonals.
 import type { DataCenterMap, MapEdge } from "../worker-api";
 import { kindStyle, theme as defaultTheme, type Theme } from "./theme";
 
@@ -15,6 +22,12 @@ export interface Vec3 {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+}
+
+/** A point on the plan: u downstream, v to the next row, world units. */
+export interface PlanPoint {
+  readonly u: number;
+  readonly v: number;
 }
 
 /** A grid cell (fractions allowed), as in a scenario's "position". */
@@ -28,7 +41,10 @@ export interface PlacedNode {
   readonly kind: string;
   readonly name: string;
   readonly cell: Cell;
-  /** Centre of its footprint on the ground. */
+  /** Centre of its footprint on the plan. */
+  readonly u: number;
+  readonly v: number;
+  /** The same point in the world, on the ground. */
   readonly x: number;
   readonly z: number;
   /** Whether the scenario placed it or the automatic layout did. */
@@ -40,11 +56,21 @@ export interface Cable {
   readonly to: string;
   readonly async: boolean;
   readonly filter: MapEdge["filter"];
-  /** Polyline from the caller to the callee, along the floor. */
+  /** Polyline from the caller to the callee on the plan. */
+  readonly plan: readonly PlanPoint[];
+  /** The same polyline in the world, just above the floor. */
   readonly points: readonly Vec3[];
 }
 
-/** The rectangle the node centres span, on the ground. */
+/** A rectangle on the plan. */
+export interface PlanBounds {
+  readonly minU: number;
+  readonly maxU: number;
+  readonly minV: number;
+  readonly maxV: number;
+}
+
+/** A rectangle on the world's ground. */
 export interface Bounds {
   readonly minX: number;
   readonly maxX: number;
@@ -57,13 +83,41 @@ export interface SceneLayout {
   readonly nodes: readonly PlacedNode[];
   /** In the scenario's order. */
   readonly cables: readonly Cable[];
-  readonly bounds: Bounds;
-  /** The ground plane: the bounds plus the theme's margin. */
+  /** What the node centres span on the plan. */
+  readonly bounds: PlanBounds;
+  /** The floor: square to the world, past the nodes by the ground margin. */
   readonly ground: Bounds;
 }
 
 /** Kinds the automatic layout puts in the rightmost column when nothing follows them. */
 const DATA_STORE_KINDS: readonly string[] = ["database"];
+
+const EPS = 1e-9;
+
+/** Plan → world, on the ground. */
+export function toWorld(p: PlanPoint, y = 0): Vec3 {
+  return {
+    x: (p.u + p.v) * Math.SQRT1_2,
+    y,
+    z: (p.v - p.u) * Math.SQRT1_2,
+  };
+}
+
+/** World → plan (the height is dropped). */
+export function toPlan(p: {
+  readonly x: number;
+  readonly z: number;
+}): PlanPoint {
+  return { u: (p.x - p.z) * Math.SQRT1_2, v: (p.x + p.z) * Math.SQRT1_2 };
+}
+
+/** Plan distance between two columns and between two rows. */
+export function pitch(t: Theme = defaultTheme): { u: number; v: number } {
+  return {
+    u: t.layout.cell.flow * Math.SQRT2,
+    v: t.layout.cell.row * Math.SQRT2,
+  };
+}
 
 /**
  * Grid cells by topological depth: a node's column is the longest path to
@@ -137,109 +191,178 @@ export function autoCells(map: DataCenterMap): Map<string, Cell> {
 
 /**
  * Places every node (the scenario's position when it has one, else the
- * automatic layout's cell) and routes the cables between them.
+ * automatic layout's cell) and routes the cables between them, bus style:
+ * a node calling several others sends one trunk to a riser just past its
+ * column and branches off it; calls into one node meet on a riser just
+ * before it.
  */
 export function layoutScene(
   map: DataCenterMap,
   t: Theme = defaultTheme,
 ): SceneLayout {
   const auto = autoCells(map);
+  const step = pitch(t);
   const nodes = map.nodes.map((n): PlacedNode => {
     const cell = n.position ?? auto.get(n.id)!;
+    const plan = { u: cell.x * step.u, v: cell.y * step.v };
+    const world = toWorld(plan);
     return {
       id: n.id,
       kind: n.kind,
       name: n.name,
       cell: { x: cell.x, y: cell.y },
-      x: cell.x * t.layout.cell.x,
-      z: cell.y * t.layout.cell.z,
+      u: plan.u,
+      v: plan.v,
+      x: world.x,
+      z: world.z,
       placedBy: n.position === null ? "auto" : "scenario",
     };
   });
   const at = new Map(nodes.map((n) => [n.id, n]));
+  const edges = map.edges.filter((e) => at.has(e.from) && at.has(e.to));
 
+  // How many distinct nodes each node calls: more than one is a fan-out.
+  const callees = new Map<string, Set<string>>();
+  for (const e of edges) {
+    if (!callees.has(e.from)) callees.set(e.from, new Set());
+    callees.get(e.from)!.add(e.to);
+  }
   // Cables joining the same two nodes (e.g. one per request type) sit side
   // by side instead of on top of each other.
-  const pairKey = (e: MapEdge) => [e.from, e.to].sort().join("\u0000");
+  const pairKey = (e: MapEdge) => `${e.from}\u0000${e.to}`;
   const pairCount = new Map<string, number>();
-  for (const e of map.edges) {
+  for (const e of edges) {
     pairCount.set(pairKey(e), (pairCount.get(pairKey(e)) ?? 0) + 1);
   }
   const pairSeen = new Map<string, number>();
-  const cables = map.edges.flatMap((e): Cable[] => {
-    const a = at.get(e.from);
-    const b = at.get(e.to);
-    if (a === undefined || b === undefined) return [];
+  const cables = edges.map((e): Cable => {
+    const a = at.get(e.from)!;
+    const b = at.get(e.to)!;
     const key = pairKey(e);
     const k = pairSeen.get(key) ?? 0;
     pairSeen.set(key, k + 1);
     const offset = (k - (pairCount.get(key)! - 1) / 2) * t.cable.parallelGap;
-    return [
-      {
-        from: e.from,
-        to: e.to,
-        async: e.mode === "async",
-        filter: e.filter,
-        points: cableRoute(a, b, t.cable.height, offset),
-      },
-    ];
+    const fanOut = callees.get(e.from)!.size > 1;
+    const riser = fanOut ? a.u + step.u / 2 : b.u - step.u / 2;
+    const plan = cableRoute(a, b, riser, offset);
+    return {
+      from: e.from,
+      to: e.to,
+      async: e.mode === "async",
+      filter: e.filter,
+      plan,
+      points: plan.map((p) => toWorld(p, t.cable.height)),
+    };
   });
 
-  const bounds = boundsOf(nodes);
+  const bounds = planBoundsOf(nodes);
   const m = t.layout.groundMargin;
+  const corners = [
+    { u: bounds.minU, v: bounds.minV },
+    { u: bounds.minU, v: bounds.maxV },
+    { u: bounds.maxU, v: bounds.minV },
+    { u: bounds.maxU, v: bounds.maxV },
+  ].map((p) => toWorld(p));
   return {
     nodes,
     cables,
     bounds,
     ground: {
-      minX: bounds.minX - m,
-      maxX: bounds.maxX + m,
-      minZ: bounds.minZ - m,
-      maxZ: bounds.maxZ + m,
+      minX: Math.min(...corners.map((c) => c.x)) - m,
+      maxX: Math.max(...corners.map((c) => c.x)) + m,
+      minZ: Math.min(...corners.map((c) => c.z)) - m,
+      maxZ: Math.max(...corners.map((c) => c.z)) + m,
     },
   };
 }
 
 /**
- * A cable along the floor like a cable tray: out of the caller along x, a
- * turn at the midpoint between the two columns, then along z and into the
- * callee. Two nodes on one row or one column get a straight cable.
- * `offset` shifts a parallel cable sideways.
+ * A cable on the plan: along the caller's row to the riser at u = `riser`,
+ * along the riser to the callee's row, then along that row into the
+ * callee. Two nodes on one row get a straight cable, and so do two in one
+ * column. `offset` shifts a parallel cable sideways.
  */
 export function cableRoute(
-  from: { readonly x: number; readonly z: number },
-  to: { readonly x: number; readonly z: number },
-  height: number,
+  from: PlanPoint,
+  to: PlanPoint,
+  riser: number,
   offset = 0,
-): Vec3[] {
-  const sameRow = Math.abs(from.z - to.z) < 1e-9;
-  const sameColumn = Math.abs(from.x - to.x) < 1e-9;
-  if (sameRow || sameColumn) {
-    const dx = sameRow ? 0 : offset;
-    const dz = sameRow ? offset : 0;
+): PlanPoint[] {
+  if (Math.abs(from.v - to.v) < EPS) {
     return [
-      { x: from.x + dx, y: height, z: from.z + dz },
-      { x: to.x + dx, y: height, z: to.z + dz },
+      { u: from.u, v: from.v + offset },
+      { u: to.u, v: to.v + offset },
     ];
   }
-  const mid = (from.x + to.x) / 2 + offset;
+  if (Math.abs(from.u - to.u) < EPS) {
+    return [
+      { u: from.u + offset, v: from.v },
+      { u: to.u + offset, v: to.v },
+    ];
+  }
+  const r = riser + offset;
   return [
-    { x: from.x, y: height, z: from.z + offset },
-    { x: mid, y: height, z: from.z + offset },
-    { x: mid, y: height, z: to.z + offset },
-    { x: to.x, y: height, z: to.z + offset },
-  ];
+    { u: from.u, v: from.v + offset },
+    { u: r, v: from.v + offset },
+    { u: r, v: to.v + offset },
+    { u: to.u, v: to.v + offset },
+  ].filter(
+    (p, i, all) =>
+      i === 0 ||
+      Math.abs(p.u - all[i - 1]!.u) > EPS ||
+      Math.abs(p.v - all[i - 1]!.v) > EPS,
+  );
 }
 
-function boundsOf(nodes: readonly PlacedNode[]): Bounds {
-  if (nodes.length === 0) return { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
-  const xs = nodes.map((n) => n.x);
-  const zs = nodes.map((n) => n.z);
+/**
+ * How many times cables cross each other on the plan: two segments of
+ * different cables meeting at a point inside both. Cables sharing a trunk
+ * (collinear) or branching off one (an end on the other) do not cross.
+ */
+export function countCrossings(cables: readonly Cable[]): number {
+  const segments = cables.map((c) =>
+    c.plan.slice(1).map((p, i) => [c.plan[i]!, p] as const),
+  );
+  let crossings = 0;
+  for (let i = 0; i < segments.length; i++) {
+    for (let j = i + 1; j < segments.length; j++) {
+      for (const [a, b] of segments[i]!) {
+        for (const [c, d] of segments[j]!) {
+          if (properlyCross(a, b, c, d)) crossings++;
+        }
+      }
+    }
+  }
+  return crossings;
+}
+
+function orientation(a: PlanPoint, b: PlanPoint, c: PlanPoint): number {
+  const cross = (b.u - a.u) * (c.v - a.v) - (b.v - a.v) * (c.u - a.u);
+  return Math.abs(cross) < 1e-6 ? 0 : Math.sign(cross);
+}
+
+function properlyCross(
+  a: PlanPoint,
+  b: PlanPoint,
+  c: PlanPoint,
+  d: PlanPoint,
+): boolean {
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+  return o1 * o2 < 0 && o3 * o4 < 0;
+}
+
+function planBoundsOf(nodes: readonly PlacedNode[]): PlanBounds {
+  if (nodes.length === 0) return { minU: 0, maxU: 0, minV: 0, maxV: 0 };
+  const us = nodes.map((n) => n.u);
+  const vs = nodes.map((n) => n.v);
   return {
-    minX: Math.min(...xs),
-    maxX: Math.max(...xs),
-    minZ: Math.min(...zs),
-    maxZ: Math.max(...zs),
+    minU: Math.min(...us),
+    maxU: Math.max(...us),
+    minV: Math.min(...vs),
+    maxV: Math.max(...vs),
   };
 }
 
@@ -291,68 +414,92 @@ export function instanceUnits(
 
 /**
  * The isometric view direction, from the target towards the camera: 45°
- * around and 35.26° up (arctan 1/√2), so x runs down-right on screen and z
- * down-left.
+ * around and 35.26° up (arctan 1/√2). It sees the plan's u as screen right
+ * and v as screen down.
  */
 export const ISO_DIRECTION: Vec3 = (() => {
   const s = 1 / Math.sqrt(3);
   return { x: s, y: s, z: s };
 })();
 
-/** Screen axes of the isometric camera, in world space. */
-const SCREEN_RIGHT: Vec3 = { x: Math.SQRT1_2, y: 0, z: -Math.SQRT1_2 };
-const SCREEN_UP: Vec3 = (() => {
-  const s = 1 / Math.sqrt(6);
-  return { x: -s, y: 2 * s, z: -s };
-})();
+/**
+ * Where a world point lands on screen relative to the camera target, in
+ * world units at zoom 1: right and down. Right is the plan's u exactly.
+ */
+export function screenOffset(p: Vec3): { right: number; down: number } {
+  return {
+    right: (p.x - p.z) * Math.SQRT1_2,
+    down: ((p.x + p.z) / 2 - p.y) * Math.sqrt(2 / 3),
+  };
+}
 
-const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+/** The camera's target and zoom (pixels per world unit). */
+export interface View {
+  readonly target: Vec3;
+  readonly zoom: number;
+}
 
 /**
- * The orthographic zoom (pixels per world unit) at which the ground's
- * bounds, up to the theme's fitHeight, fill a viewport of this size,
- * less the fit padding, clamped to the zoom range.
+ * Zoom to fit: the target and zoom that frame every node, its blocks (the
+ * theme's fitNodeRadius around its centre, up to fitHeight) and labels,
+ * centred in the viewport with fitPaddingPx clear on every side, within
+ * the zoom range.
  */
-export function fitZoom(
-  ground: Bounds,
+export function fitView(
+  nodes: readonly PlacedNode[],
   viewport: { readonly width: number; readonly height: number },
   t: Theme = defaultTheme,
-): number {
-  const corners: Vec3[] = [];
-  for (const x of [ground.minX, ground.maxX])
-    for (const z of [ground.minZ, ground.maxZ])
-      for (const y of [0, t.camera.fitHeight]) corners.push({ x, y, z });
-  const across = corners.map((c) => dot(c, SCREEN_RIGHT));
-  const up = corners.map((c) => dot(c, SCREEN_UP));
-  const width = Math.max(...across) - Math.min(...across);
-  const height = Math.max(...up) - Math.min(...up);
-  const room = 1 - t.camera.fitPadding;
-  const zoom = Math.min(
-    (viewport.width * room) / Math.max(width, 1e-9),
-    (viewport.height * room) / Math.max(height, 1e-9),
+): View {
+  if (nodes.length === 0) {
+    return { target: { x: 0, y: 0, z: 0 }, zoom: t.camera.maxZoom };
+  }
+  const r = t.camera.fitNodeRadius;
+  const rights: number[] = [];
+  const downs: number[] = [];
+  for (const n of nodes) {
+    for (const du of [-r, r])
+      for (const dv of [-r, r])
+        for (const y of [0, t.camera.fitHeight]) {
+          const s = screenOffset(toWorld({ u: n.u + du, v: n.v + dv }, y));
+          rights.push(s.right);
+          downs.push(s.down);
+        }
+  }
+  const [minR, maxR] = [Math.min(...rights), Math.max(...rights)];
+  const [minD, maxD] = [Math.min(...downs), Math.max(...downs)];
+  const pad = t.camera.fitPaddingPx;
+  const zoom = clamp(
+    Math.min(
+      (viewport.width - 2 * pad) / Math.max(maxR - minR, EPS),
+      (viewport.height - 2 * pad) / Math.max(maxD - minD, EPS),
+    ),
+    t.camera.minZoom,
+    t.camera.maxZoom,
   );
-  return clamp(zoom, t.camera.minZoom, t.camera.maxZoom);
-}
-
-/** The centre of the bounds, on the ground: where the camera first looks. */
-export function boundsCentre(b: Bounds): Vec3 {
-  return { x: (b.minX + b.maxX) / 2, y: 0, z: (b.minZ + b.maxZ) / 2 };
+  // The ground point at the middle of that box: right = u, down = v / √3.
+  const centre = toWorld({
+    u: (minR + maxR) / 2,
+    v: ((minD + maxD) / 2) * Math.sqrt(3),
+  });
+  return { target: centre, zoom };
 }
 
 /**
- * Keeps the camera's target over the data center: within the node bounds
- * plus the theme's pan margin.
+ * Keeps the camera's target over the nodes: within their plan bounds plus
+ * the theme's pan margin. Takes and returns a point on the ground.
  */
 export function clampTarget(
   target: { readonly x: number; readonly z: number },
-  bounds: Bounds,
+  bounds: PlanBounds,
   t: Theme = defaultTheme,
 ): { x: number; z: number } {
   const m = t.camera.panMargin;
-  return {
-    x: clamp(target.x, bounds.minX - m, bounds.maxX + m),
-    z: clamp(target.z, bounds.minZ - m, bounds.maxZ + m),
-  };
+  const p = toPlan(target);
+  const w = toWorld({
+    u: clamp(p.u, bounds.minU - m, bounds.maxU + m),
+    v: clamp(p.v, bounds.minV - m, bounds.maxV + m),
+  });
+  return { x: w.x, z: w.z };
 }
 
 function clamp(v: number, lo: number, hi: number): number {

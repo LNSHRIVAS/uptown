@@ -453,19 +453,26 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   Zustand store holds frames as received and computes nothing from them.
 - Latency may be `null` (no data): the UI shows `—`.
 - **Data center view** (`src/scene/`): an orthographic isometric camera
-  (pan and zoom, no rotation, clamped to the floor) over the loaded
-  scenario. Each scenario's wiring reaches the page as
-  `ScenarioInfo.map` (nodes with their component kind and optional
-  position, edges with mode and filter, the clients' entry nodes); the
-  instances and `offline` state come from each frame's `nodes`.
-  `layout.ts` is the pure mapping, unit tested: a node's scenario
-  `"position"` ({x, y} in grid cells, x downstream, y the next row) when
-  it has one, else columns by longest path from the entries with data
-  stores that call nothing in the last column and rows ordered by their
-  callers' rows; cables run along the floor with one turn between
-  columns; instances are units side by side or stacked, up to
-  `maxUnitsShown`, then a "×N" badge. Every colour, size and timing is in
-  `theme.ts`, so an art pass touches one file.
+  (pan and zoom, no rotation) over the loaded scenario, fitted to its
+  nodes on load and clamped around them. Each scenario's wiring reaches
+  the page as `ScenarioInfo.map` (nodes with their component kind and
+  optional position, edges with mode and filter, the clients' entry
+  nodes); the instances and `offline` state come from each frame's
+  `nodes`. `layout.ts` is the pure mapping, unit tested. It lays nodes out
+  on a plan (u downstream, v the next row) that the camera sees as
+  straight across and straight down, turned 45° onto the world so blocks
+  and the floor grid stay square to the world axes. A node goes at its
+  scenario `"position"` ({x, y} in plan steps) when it has one, else in
+  columns by longest path from the entries (data stores that call nothing
+  in the last column), each column centred and evenly spaced, rows ordered
+  by their callers' rows. Cables run bus style: a fan-out shares one trunk
+  to a riser just past the caller, a fan-in meets on a riser just before
+  the callee. `countCrossings` counts cable crossings, and a test asserts
+  zero, with no cable doubling back, for every shipped scenario. Instances
+  are units side by side or stacked, up to `maxUnitsShown`, then a "×N"
+  badge. Every colour, size and timing is in `theme.ts`, so an art pass
+  touches one file; red is kept for problems (the "off" sign), so no
+  component is red.
 
 ## Known issues
 

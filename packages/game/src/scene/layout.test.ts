@@ -6,9 +6,16 @@ import {
   autoCells,
   cableRoute,
   clampTarget,
-  fitZoom,
+  countCrossings,
+  fitView,
   instanceUnits,
   layoutScene,
+  pitch,
+  screenOffset,
+  toPlan,
+  toWorld,
+  type Cable,
+  type PlanPoint,
 } from "./layout";
 import { theme } from "./theme";
 
@@ -129,14 +136,47 @@ describe("automatic layout", () => {
 });
 
 describe("layoutScene", () => {
-  it("maps cells to world units, so x grows downstream", () => {
+  const step = pitch(theme);
+
+  it("maps cells to the plan: u downstream, v to the next row", () => {
     const layout = layoutScene(cascade);
     const at = (id: string) => layout.nodes.find((n) => n.id === id)!;
-    expect(at("lb")).toMatchObject({ x: 0, z: 0, placedBy: "auto" });
-    expect(at("db").x).toBe(3 * theme.layout.cell.x);
-    expect(at("app1").z).toBe(-theme.layout.cell.z);
+    expect(at("lb")).toMatchObject({
+      u: 0,
+      v: 0,
+      x: 0,
+      z: 0,
+      placedBy: "auto",
+    });
+    expect(at("db").u).toBeCloseTo(3 * step.u);
+    expect(at("app1").v).toBeCloseTo(-step.v);
     for (const c of layout.cables) {
-      expect(at(c.to).x).toBeGreaterThan(at(c.from).x);
+      expect(at(c.to).u).toBeGreaterThan(at(c.from).u);
+    }
+  });
+
+  it("lines up a column perpendicular to the flow, evenly spaced", () => {
+    const layout = layoutScene(cascade);
+    const apps = layout.nodes.filter((n) => n.kind === "server");
+    expect(new Set(apps.map((n) => n.u.toFixed(6))).size).toBe(1);
+    const vs = apps.map((n) => n.v).sort((a, b) => a - b);
+    expect(vs[1]! - vs[0]!).toBeCloseTo(vs[2]! - vs[1]!);
+    // On screen: one column is straight up and down, the flow straight across.
+    const screen = apps.map((n) => screenOffset({ x: n.x, y: 0, z: n.z }));
+    expect(new Set(screen.map((p) => p.right.toFixed(6))).size).toBe(1);
+    const lb = layout.nodes.find((n) => n.id === "lb")!;
+    const db = layout.nodes.find((n) => n.id === "db")!;
+    expect(screenOffset({ x: lb.x, y: 0, z: lb.z }).down).toBeCloseTo(
+      screenOffset({ x: db.x, y: 0, z: db.z }).down,
+    );
+  });
+
+  it("puts every node on a corner of the floor grid", () => {
+    for (const n of layoutScene(cascade).nodes) {
+      const gx = n.x / theme.grid.cellSize;
+      const gz = n.z / theme.grid.cellSize;
+      expect(gx).toBeCloseTo(Math.round(gx));
+      expect(gz).toBeCloseTo(Math.round(gz));
     }
   });
 
@@ -148,12 +188,9 @@ describe("layoutScene", () => {
       ),
     });
     const db = layout.nodes.find((n) => n.id === "db")!;
-    expect(db).toMatchObject({
-      cell: { x: 5, y: 2.5 },
-      x: 5 * theme.layout.cell.x,
-      z: 2.5 * theme.layout.cell.z,
-      placedBy: "scenario",
-    });
+    expect(db).toMatchObject({ cell: { x: 5, y: 2.5 }, placedBy: "scenario" });
+    expect(db.u).toBeCloseTo(5 * step.u);
+    expect(db.v).toBeCloseTo(2.5 * step.v);
     expect(layout.nodes.find((n) => n.id === "cache")!.placedBy).toBe("auto");
   });
 
@@ -167,6 +204,28 @@ describe("layoutScene", () => {
     expect(layout.cables[0]).toMatchObject({ async: true, filter: "write" });
   });
 
+  it("fans out as one trunk to a riser past the caller, and fans in on a riser before the callee", () => {
+    const layout = layoutScene(cascade);
+    const risers = (from: string) =>
+      layout.cables
+        .filter((c) => c.from === from && c.plan.length > 2)
+        .map((c) => c.plan[1]!.u);
+    // lb → app1, app3 turn half a column after the lb.
+    expect(risers("lb")).toEqual([step.u / 2, step.u / 2]);
+    // app1, app3 → cache turn half a column before the cache.
+    expect([...risers("app1"), ...risers("app3")]).toEqual([
+      1.5 * step.u,
+      1.5 * step.u,
+    ]);
+    // The middle lanes are straight.
+    for (const c of layout.cables.filter(
+      (c) => c.to === "app2" || c.from === "app2" || c.from === "cache",
+    )) {
+      expect(c.plan).toHaveLength(2);
+    }
+    expect(countCrossings(layout.cables)).toBe(0);
+  });
+
   it("lays parallel cables between the same two nodes side by side", () => {
     const layout = layoutScene({
       nodes: [node("app", "server"), node("db", "database")],
@@ -176,23 +235,24 @@ describe("layoutScene", () => {
       ],
       entries: ["app"],
     });
-    const [a, b] = layout.cables.map((c) => c.points[0]!.z);
+    const [a, b] = layout.cables.map((c) => c.plan[0]!.v);
     expect(Math.abs(a! - b!)).toBeCloseTo(theme.cable.parallelGap);
     expect(a! + b!).toBeCloseTo(0);
   });
 
-  it("spans the ground past the outermost nodes by the margin", () => {
+  it("spans the floor past the outermost nodes by the margin", () => {
     const layout = layoutScene(cascade);
-    expect(layout.bounds).toEqual({
-      minX: 0,
-      maxX: 3 * theme.layout.cell.x,
-      minZ: -theme.layout.cell.z,
-      maxZ: theme.layout.cell.z,
-    });
-    expect(layout.ground.minX).toBe(-theme.layout.groundMargin);
-    expect(layout.ground.maxZ).toBe(
-      theme.layout.cell.z + theme.layout.groundMargin,
-    );
+    expect(layout.bounds.minU).toBe(0);
+    expect(layout.bounds.maxU).toBeCloseTo(3 * step.u);
+    expect(layout.bounds.minV).toBeCloseTo(-step.v);
+    for (const n of layout.nodes) {
+      expect(n.x).toBeGreaterThanOrEqual(
+        layout.ground.minX + theme.layout.groundMargin - 1e-9,
+      );
+      expect(n.z).toBeLessThanOrEqual(
+        layout.ground.maxZ - theme.layout.groundMargin + 1e-9,
+      );
+    }
   });
 
   it("skips an edge to a node it does not know", () => {
@@ -205,20 +265,90 @@ describe("layoutScene", () => {
   });
 });
 
+describe("plan and world", () => {
+  it("round-trips, and turns the plan 45° onto the floor", () => {
+    const p = { u: 3, v: -2 };
+    const back = toPlan(toWorld(p));
+    expect(back.u).toBeCloseTo(3);
+    expect(back.v).toBeCloseTo(-2);
+    const w = toWorld({ u: Math.SQRT2, v: 0 });
+    expect(w.x).toBeCloseTo(1);
+    expect(w.z).toBeCloseTo(-1);
+  });
+});
+
 describe("cableRoute", () => {
-  it("turns at the midpoint between the columns, along the floor", () => {
-    const points = cableRoute({ x: 0, z: 0 }, { x: 4, z: 2 }, 0.1);
-    expect(points).toEqual([
-      { x: 0, y: 0.1, z: 0 },
-      { x: 2, y: 0.1, z: 0 },
-      { x: 2, y: 0.1, z: 2 },
-      { x: 4, y: 0.1, z: 2 },
+  it("runs along the caller's row, the riser, then the callee's row", () => {
+    expect(cableRoute({ u: 0, v: 0 }, { u: 4, v: 2 }, 1)).toEqual([
+      { u: 0, v: 0 },
+      { u: 1, v: 0 },
+      { u: 1, v: 2 },
+      { u: 4, v: 2 },
     ]);
   });
 
   it("runs straight between two nodes on one row or one column", () => {
-    expect(cableRoute({ x: 0, z: 1 }, { x: 4, z: 1 }, 0)).toHaveLength(2);
-    expect(cableRoute({ x: 2, z: 0 }, { x: 2, z: 3 }, 0)).toHaveLength(2);
+    expect(cableRoute({ u: 0, v: 1 }, { u: 4, v: 1 }, 2)).toHaveLength(2);
+    expect(cableRoute({ u: 2, v: 0 }, { u: 2, v: 3 }, 1)).toHaveLength(2);
+  });
+});
+
+describe("countCrossings", () => {
+  const cable = (plan: PlanPoint[]): Cable => ({
+    from: "a",
+    to: "b",
+    async: false,
+    filter: null,
+    plan,
+    points: [],
+  });
+
+  it("counts two cables crossing in an X", () => {
+    expect(
+      countCrossings([
+        cable([
+          { u: 0, v: 0 },
+          { u: 2, v: 2 },
+        ]),
+        cable([
+          { u: 0, v: 2 },
+          { u: 2, v: 0 },
+        ]),
+      ]),
+    ).toBe(1);
+  });
+
+  it("does not count a shared trunk or a branch leaving it", () => {
+    const trunk = [
+      { u: 0, v: 0 },
+      { u: 1, v: 0 },
+    ];
+    expect(
+      countCrossings([
+        cable([...trunk, { u: 1, v: -1 }, { u: 2, v: -1 }]),
+        cable([...trunk, { u: 2, v: 0 }]),
+        cable([...trunk, { u: 1, v: 1 }, { u: 2, v: 1 }]),
+      ]),
+    ).toBe(0);
+  });
+
+  it("finds the crossing when a lane jumps over another", () => {
+    // a → d on the bottom row and b → c from the bottom to the top: the
+    // riser of one cuts the row of the other.
+    expect(
+      countCrossings([
+        cable([
+          { u: 0, v: -1 },
+          { u: 1, v: -1 },
+          { u: 1, v: 1 },
+          { u: 2, v: 1 },
+        ]),
+        cable([
+          { u: 0, v: 0 },
+          { u: 2, v: 0 },
+        ]),
+      ]),
+    ).toBe(1);
   });
 });
 
@@ -255,6 +385,15 @@ describe("instanceUnits", () => {
     expect(none.ghost).toBe(true);
   });
 
+  it("keeps red for problems: no component is coloured red", () => {
+    for (const style of [...Object.values(theme.kinds), theme.fallbackKind]) {
+      const h = hue(style.color);
+      expect(h === null || (h > 20 && h < 340), style.color).toBe(true);
+    }
+    // The "off" sign is the red.
+    expect(hue(theme.colors.offBackground)).not.toBeNull();
+  });
+
   it("gives every kind a distinct silhouette and colour, and unknown kinds a fallback", () => {
     const styles = Object.values(theme.kinds);
     expect(new Set(styles.map((s) => s.silhouette)).size).toBe(styles.length);
@@ -264,30 +403,87 @@ describe("instanceUnits", () => {
 });
 
 describe("camera", () => {
+  const viewport = { width: 1000, height: 700 };
+
+  it("fits the nodes to the viewport, centred, with the padding clear", () => {
+    const layout = layoutScene(cascade);
+    const view = fitView(layout.nodes, viewport);
+    const pad = theme.camera.fitPaddingPx;
+    const r = theme.camera.fitNodeRadius;
+    const t = screenOffset(view.target);
+    const px: { x: number; y: number }[] = [];
+    for (const n of layout.nodes)
+      for (const du of [-r, r])
+        for (const dv of [-r, r])
+          for (const y of [0, theme.camera.fitHeight]) {
+            const s = screenOffset(toWorld({ u: n.u + du, v: n.v + dv }, y));
+            px.push({
+              x: viewport.width / 2 + (s.right - t.right) * view.zoom,
+              y: viewport.height / 2 + (s.down - t.down) * view.zoom,
+            });
+          }
+    const xs = px.map((p) => p.x);
+    const ys = px.map((p) => p.y);
+    for (const v of xs) expect(v).toBeGreaterThanOrEqual(pad - 1e-6);
+    for (const v of xs)
+      expect(v).toBeLessThanOrEqual(viewport.width - pad + 1e-6);
+    for (const v of ys) expect(v).toBeGreaterThanOrEqual(pad - 1e-6);
+    for (const v of ys)
+      expect(v).toBeLessThanOrEqual(viewport.height - pad + 1e-6);
+    // Fills the width or the height (whichever binds), not half the canvas.
+    const fillsWidth = Math.abs(Math.min(...xs) - pad) < 1e-6;
+    const fillsHeight = Math.abs(Math.min(...ys) - pad) < 1e-6;
+    expect(fillsWidth || fillsHeight).toBe(true);
+    // Centred: the margins left and right match, and top and bottom.
+    expect(Math.min(...xs)).toBeCloseTo(viewport.width - Math.max(...xs));
+    expect(Math.min(...ys)).toBeCloseTo(viewport.height - Math.max(...ys));
+  });
+
   it("zooms in on a small data center and out on a big one, within the range", () => {
-    const viewport = { width: 1000, height: 700 };
     const small = layoutScene({
       nodes: [node("app", "server")],
       edges: [],
       entries: ["app"],
     });
     const big = layoutScene(cascade);
-    expect(fitZoom(small.ground, viewport)).toBeGreaterThan(
-      fitZoom(big.ground, viewport),
+    expect(fitView(small.nodes, viewport).zoom).toBeGreaterThan(
+      fitView(big.nodes, viewport).zoom,
     );
-    const huge = { minX: -1e4, maxX: 1e4, minZ: -1e4, maxZ: 1e4 };
-    expect(fitZoom(huge, viewport)).toBe(theme.camera.minZoom);
-    const tiny = { minX: 0, maxX: 0.01, minZ: 0, maxZ: 0.01 };
-    expect(fitZoom(tiny, viewport)).toBe(theme.camera.maxZoom);
+    expect(fitView(small.nodes, { width: 1e5, height: 1e5 }).zoom).toBe(
+      theme.camera.maxZoom,
+    );
+    expect(fitView(big.nodes, { width: 120, height: 120 }).zoom).toBe(
+      theme.camera.minZoom,
+    );
   });
 
-  it("keeps the pan target over the data center", () => {
-    const bounds = { minX: 0, maxX: 10, minZ: -2, maxZ: 2 };
+  it("keeps the pan target over the nodes", () => {
+    const bounds = { minU: 0, maxU: 10, minV: -2, maxV: 2 };
     const m = theme.camera.panMargin;
-    expect(clampTarget({ x: 5, z: 0 }, bounds)).toEqual({ x: 5, z: 0 });
-    expect(clampTarget({ x: -100, z: 100 }, bounds)).toEqual({
-      x: -m,
-      z: 2 + m,
-    });
+    const inside = toWorld({ u: 5, v: 0 });
+    const kept = clampTarget(inside, bounds);
+    expect(kept.x).toBeCloseTo(inside.x);
+    expect(kept.z).toBeCloseTo(inside.z);
+    const far = toPlan(clampTarget(toWorld({ u: -100, v: 100 }), bounds));
+    expect(far.u).toBeCloseTo(-m);
+    expect(far.v).toBeCloseTo(2 + m);
   });
 });
+
+/** The hue of a #rrggbb colour in degrees, or null for a grey. */
+function hue(hex: string): number | null {
+  const [r, g, b] = [1, 3, 5].map(
+    (i) => parseInt(hex.slice(i, i + 2), 16) / 255,
+  );
+  const max = Math.max(r!, g!, b!);
+  const min = Math.min(r!, g!, b!);
+  if (max - min < 0.08) return null;
+  const d = max - min;
+  const h =
+    max === r
+      ? ((g! - b!) / d) % 6
+      : max === g
+        ? (b! - r!) / d + 2
+        : (r! - g!) / d + 4;
+  return (h * 60 + 360) % 360;
+}

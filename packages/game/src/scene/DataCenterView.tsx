@@ -7,10 +7,10 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { useUi } from "../store";
 import {
-  boundsCentre,
   clampTarget,
-  fitZoom,
+  fitView,
   ISO_DIRECTION,
+  toWorld,
   layoutScene,
   type Cable,
   type SceneLayout,
@@ -56,11 +56,21 @@ export function DataCenterView() {
 
 function DataCenter({ layout }: { readonly layout: SceneLayout }) {
   const { ground } = layout;
-  const centre = boundsCentre(ground);
+  const centre = {
+    x: (ground.minX + ground.maxX) / 2,
+    z: (ground.minZ + ground.maxZ) / 2,
+  };
+  const { bounds } = layout;
+  const nodesCentre = toWorld({
+    u: (bounds.minU + bounds.maxU) / 2,
+    v: (bounds.minV + bounds.maxV) / 2,
+  });
   const width = ground.maxX - ground.minX;
   const depth = ground.maxZ - ground.minZ;
   const [sx, sy, sz] = theme.lighting.sunOffset;
-  const half = Math.max(width, depth) / 2 + 2;
+  // The shadow camera covers the nodes, not the whole floor.
+  const half =
+    Math.max(bounds.maxU - bounds.minU, bounds.maxV - bounds.minV) / 2 + 4;
   return (
     <>
       <CameraRig layout={layout} />
@@ -72,7 +82,7 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
         ]}
       />
       <directionalLight
-        position={[centre.x + sx, sy, centre.z + sz]}
+        position={[nodesCentre.x + sx, sy, nodesCentre.z + sz]}
         intensity={theme.lighting.sun}
         color={theme.colors.sunlight}
         castShadow
@@ -87,7 +97,10 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
         shadow-camera-far={80}
         shadow-bias={-0.0005}
       >
-        <object3D attach="target" position={[centre.x, 0, centre.z]} />
+        <object3D
+          attach="target"
+          position={[nodesCentre.x, 0, nodesCentre.z]}
+        />
       </directionalLight>
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
@@ -134,7 +147,7 @@ function CableLine({ cable }: { readonly cable: Cable }) {
 
 /**
  * Points the orthographic camera along the isometric direction at the
- * floor's centre, zoomed to fit it, and keeps panning over the floor.
+ * nodes, zoomed to fit them, and keeps panning over them.
  */
 function CameraRig({ layout }: { readonly layout: SceneLayout }) {
   const get = useThree((s) => s.get);
@@ -147,7 +160,7 @@ function CameraRig({ layout }: { readonly layout: SceneLayout }) {
     if (fitted.current || size.width === 0 || size.height === 0) return;
     fitted.current = true;
     const camera = get().camera;
-    const c = boundsCentre(layout.ground);
+    const { target: c, zoom } = fitView(layout.nodes, size);
     const d = theme.camera.distance;
     camera.position.set(
       c.x + ISO_DIRECTION.x * d,
@@ -156,7 +169,7 @@ function CameraRig({ layout }: { readonly layout: SceneLayout }) {
     );
     camera.near = 0.1;
     camera.far = d * 4;
-    camera.zoom = fitZoom(layout.ground, size);
+    camera.zoom = zoom;
     camera.lookAt(c.x, 0, c.z);
     camera.updateProjectionMatrix();
     controls.current?.target.set(c.x, 0, c.z);
