@@ -18,6 +18,7 @@ import {
   type QueryCount,
   type QueryMix,
   type RequestType,
+  type Sim,
   type Snapshot,
   type Topology,
 } from "./types";
@@ -309,31 +310,84 @@ function explained(raw: unknown, path: string): number {
 }
 
 /**
+ * A scenario in progress: the sim, and the next of its events to apply.
+ * Plain immutable data, like Sim, so a run can be saved, replayed or
+ * changed by player actions (any Sim → Sim action applied to `sim`).
+ */
+export interface ScenarioRun {
+  readonly scenario: Scenario;
+  readonly sim: Sim;
+  /** Index of the next event in scenario.events still to apply. */
+  readonly nextEvent: number;
+}
+
+/** A scenario at tick 0, ready for advanceScenario. */
+export function startScenario(scenario: Scenario): ScenarioRun {
+  return Object.freeze({
+    scenario,
+    sim: createSim(scenario.topology, { seed: scenario.seed }),
+    nextEvent: 0,
+  });
+}
+
+/** Simulated seconds elapsed in a run: at the start of its next tick. */
+export function scenarioTimeSeconds(run: ScenarioRun): number {
+  return run.sim.tick / run.sim.config.ticksPerSecond;
+}
+
+/** Whether a run has played its scenario's whole duration. */
+export function scenarioFinished(run: ScenarioRun): boolean {
+  return scenarioTimeSeconds(run) >= run.scenario.durationSeconds;
+}
+
+/**
+ * Advances a run by one tick: applies the events due at the start of the
+ * tick, then steps under the clients' traffic at that time. Past the
+ * scenario's duration it keeps going, with the clients held at their rate
+ * at durationSeconds (the game's "keep running"). Does not modify its input.
+ */
+export function advanceScenario(run: ScenarioRun): {
+  readonly run: ScenarioRun;
+  readonly snapshot: Snapshot;
+} {
+  const { scenario } = run;
+  const t = scenarioTimeSeconds(run);
+  let { sim, nextEvent } = run;
+  for (; nextEvent < scenario.events.length; nextEvent++) {
+    const event = scenario.events[nextEvent]!;
+    if (event.atSeconds > t) break;
+    sim =
+      event.down === undefined
+        ? setNodeIndexed(sim, event.node, event.indexed)
+        : setNodeDown(sim, event.node, event.down);
+  }
+  const traffic = clientTraffic(
+    scenario.clients,
+    Math.min(t, scenario.durationSeconds),
+  );
+  const result = step(sim, traffic);
+  return {
+    run: Object.freeze({ scenario, sim: result.sim, nextEvent }),
+    snapshot: result.snapshot,
+  };
+}
+
+/**
  * Runs a scenario and calls `onSecond` with the snapshot at the end of every
  * simulated second. Clients are evaluated, and events applied, at the start
- * of each tick.
+ * of each tick (advanceScenario).
  */
 export function runScenario(
   scenario: Scenario,
   onSecond: (snapshot: Snapshot) => void,
 ): void {
-  let sim = createSim(scenario.topology, { seed: scenario.seed });
-  const { ticksPerSecond } = sim.config;
+  let run = startScenario(scenario);
+  const { ticksPerSecond } = run.sim.config;
   const ticks = scenario.durationSeconds * ticksPerSecond;
-  let next = 0; // index of the next event to apply
   for (let i = 0; i < ticks; i++) {
-    const t = sim.tick / ticksPerSecond;
-    for (; next < scenario.events.length; next++) {
-      const event = scenario.events[next]!;
-      if (event.atSeconds > t) break;
-      sim =
-        event.down === undefined
-          ? setNodeIndexed(sim, event.node, event.indexed)
-          : setNodeDown(sim, event.node, event.down);
-    }
-    const result = step(sim, clientTraffic(scenario.clients, t));
-    sim = result.sim;
-    if (result.snapshot.tick % ticksPerSecond === 0) onSecond(result.snapshot);
+    const next = advanceScenario(run);
+    run = next.run;
+    if (next.snapshot.tick % ticksPerSecond === 0) onSecond(next.snapshot);
   }
 }
 

@@ -66,11 +66,16 @@ export {
   weightOf,
 } from "./routing";
 export {
+  advanceScenario,
   parseScenario,
   runScenario,
+  scenarioFinished,
+  scenarioTimeSeconds,
   ScenarioError,
+  startScenario,
   type Scenario,
   type ScenarioEvent,
+  type ScenarioRun,
 } from "./scenario";
 export {
   createRng,
