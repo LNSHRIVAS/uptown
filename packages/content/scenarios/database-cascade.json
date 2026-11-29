@@ -1,6 +1,6 @@
 {
   "name": "Slow database saturates the app servers",
-  "description": "Traffic ramps from 15 to 39 req/s through an AWS Application Load Balancer to three app servers, which call one database on every request. Alone the three servers handle 45 req/s, but each request holds a Puma thread while it waits on the database (200 ms of work plus the database's response). As traffic rises the database queues a little and answers in ~105 ms instead of 50, so each thread is busy ~305 ms and the servers top out near 29 req/s. Past about 80 s they saturate and the backlog builds in their queues; by 120 s waits near the 30 s timeout and requests start failing there, before they reach the database. The database stays below 75% throughout and the balancer, holding a connection per request in flight, never comes close to its limits: neither looks like the problem.",
+  "description": "Traffic ramps from 675 to 1,850 req/s through an AWS Application Load Balancer to three groups of 45 app servers, which call one PostgreSQL database (through PgBouncer's 20-connection pool) on every request. Alone the app servers handle 2,025 req/s, but each request holds a Puma thread while it waits on the database (200 ms of work plus the database's response). Up to ~1,500 req/s the database answers in ~11 ms (a read 10.2 ms, a write 16 ms). Near the top of the ramp its pool is ~97% busy, ~25 requests wait for a connection and it answers in ~25 ms instead of 11, so each thread is busy ~225 ms and the app servers top out near 1,800 req/s. Past about 115 s they saturate and the backlog builds in their queues; by ~145 s the queues are full and requests are turned away there, before they reach the database. The database itself never fails a request and the balancer never comes close to its limits: the errors show at the app servers, the cause is the database's pool. Scaled up from the stand-in version (a 50 ms, 2-connection database at 15 → 39 req/s) because the real database is fast.",
   "seed": 1,
   "durationSeconds": 180,
   "nodes": [
@@ -10,29 +10,22 @@
     },
     {
       "id": "app1",
-      "component": "server"
+      "component": "server",
+      "instances": 45
     },
     {
       "id": "app2",
-      "component": "server"
+      "component": "server",
+      "instances": 45
     },
     {
       "id": "app3",
-      "component": "server"
+      "component": "server",
+      "instances": 45
     },
     {
       "id": "db",
-      "component": "server",
-      "overrides": {
-        "serviceTimeMs": {
-          "value": 50,
-          "reason": "Stand-in until the database component exists: a 50 ms query, a moderately heavy one (a join or an aggregate rather than a primary-key lookup), chosen so the database adds clearly to the app servers' 200 ms."
-        },
-        "concurrencyPerInstance": {
-          "value": 2,
-          "reason": "Stand-in until the database component exists: a small 2-vCPU database whose CPU-bound queries run one per core, so it serves 2 × 1000 / 50 ms = 40 req/s at most."
-        }
-      }
+      "component": "database"
     }
   ],
   "edges": [
@@ -70,15 +63,15 @@
         "points": [
           {
             "atSeconds": 0,
-            "rps": 15
+            "rps": 675
           },
           {
             "atSeconds": 120,
-            "rps": 39
+            "rps": 1850
           },
           {
             "atSeconds": 180,
-            "rps": 39
+            "rps": 1850
           }
         ]
       },
@@ -86,7 +79,7 @@
         "read": 90,
         "write": 10
       },
-      "source": "Rate: ramps from a third of the three servers' derived capacity (3 × 15 req/s, components/server.json) to 39 req/s, still below that 45 req/s, so only the time spent waiting on the database can saturate them. Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
+      "source": "Rate: ramps from a third of the three app servers' derived capacity (3 nodes × 45 instances × 15 req/s = 2,025 req/s, components/server.json) to 1,850 req/s, still below that, so only the time spent waiting on the database can saturate them. The ramp is scaled up from the earlier 15 → 39 req/s (the shape and the share of app capacity are kept, the peak is a little higher): a real database answers in ~11 ms, so it only slows a 200 ms app server once its connection pool is nearly busy, at ~1,860 req/s for this mix (components/database.json). Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
     }
   ]
 }
