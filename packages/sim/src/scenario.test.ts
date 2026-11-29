@@ -4,6 +4,7 @@ import cascade from "@uptown/content/scenarios/database-cascade.json";
 import writeHeavy from "@uptown/content/scenarios/database-write-heavy.json";
 import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
+import missingIndex from "@uptown/content/scenarios/missing-index.json";
 import ok from "@uptown/content/scenarios/single-server-ok.json";
 import { describe, expect, it } from "vitest";
 import { queryProfileFromContent } from "./content";
@@ -724,6 +725,74 @@ describe("database-write-heavy: payday deposits swamp one database", () => {
     expect(node(170, "db", asReads).utilization).toBeCloseTo(
       (120 * S.read) / 2_000,
       2,
+    );
+  });
+});
+
+describe("missing-index: the bakery's order history page", () => {
+  const seconds = secondsOf(missingIndex);
+  const node = (t: number, id: string, s = seconds): NodeMetrics =>
+    s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+  const sRead = (scan: number) => 0.6 * Q.pk + 0.8 * scan;
+
+  it("runs unindexed scans until the index is added at 120 s", () => {
+    const parsed = parseScenario(missingIndex);
+    const db = parsed.topology.nodes.find((n) => n.id === "db")!;
+    expect(db.indexed).toBe(false);
+    expect(serviceTimeFor(db, "read")).toBeCloseTo(sRead(Q.scan), 6);
+    expect(parsed.events).toEqual([
+      { atSeconds: 120, node: "db", indexed: true },
+    ]);
+    for (const n of parsed.topology.nodes) {
+      if (n.spec.id === "server") expect(n.instances).toBeLessThanOrEqual(5);
+    }
+    // The scans dominate: one in five queries, almost all the vCPU time.
+    expect((0.8 * Q.scan) / sRead(Q.scan)).toBeGreaterThan(0.95);
+  });
+
+  it("without the index the database melts the site at 35 req/s", () => {
+    const db = node(110, "db");
+    expect(db.utilization).toBeGreaterThan(0.8);
+    expect(db.responseMs).toBeGreaterThan(200);
+    expect(db.errorRate).toBeLessThan(1e-6);
+    const app = node(110, "app");
+    expect(app.utilization).toBeGreaterThan(1.2);
+    expect(app.queueDepth).toBeCloseTo(511, 0);
+    expect(seconds[109]!.totals.errorFraction).toBeGreaterThan(0.2);
+    expect(seconds[109]!.totals.throughput).toBeLessThan(27);
+  });
+
+  it("with the index everything is calm: the backlog drains and nothing fails", () => {
+    // Draining: the servers run well above the offered 35 req/s.
+    expect(seconds[124]!.totals.throughput).toBeGreaterThan(55);
+    for (const s of seconds.slice(120))
+      expect(s.totals.errorRate).toBeLessThan(1e-6);
+    const db = node(170, "db");
+    expect(db.effectiveServiceMs).toBeLessThan(2);
+    expect(db.utilization).toBeLessThan(0.05);
+    expect(db.responseMs).toBeLessThan(3);
+    expect(node(170, "app").queueDepth).toBeLessThan(1);
+    expect(seconds[169]!.totals.throughput).toBeCloseTo(35, 3);
+    expect(seconds[169]!.totals.p99Ms).toBeLessThan(250);
+  });
+
+  it("indexed from the start, the same traffic never troubles it", () => {
+    const calm = secondsOf({
+      ...missingIndex,
+      nodes: missingIndex.nodes.map((n) =>
+        n.id === "db" ? { ...n, indexed: true } : n,
+      ),
+      events: [],
+    });
+    for (const s of calm) expect(s.totals.errorRate).toBeLessThan(1e-6);
+    expect(
+      Math.max(
+        ...calm.map((s) => s.nodes.find((n) => n.nodeId === "db")!.utilization),
+      ),
+    ).toBeLessThan(0.05);
+    expect(node(110, "db", calm).effectiveServiceMs).toBeCloseTo(
+      0.85 * sRead(Q.range) + 0.15 * Q.write,
+      1,
     );
   });
 });

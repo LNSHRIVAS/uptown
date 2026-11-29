@@ -1,0 +1,76 @@
+{
+  "name": "Missing index: the order history page melts the database",
+  "description": "The bakery's order site: an AWS Application Load Balancer in front of 4 app servers (60 req/s alone), which call one PostgreSQL database (2 vCPUs behind PgBouncer's 20-connection pool) on every request. 40% of reads open a customer's order history, which filters orders by customer_id twice (the page and its count), and orders has no index on customer_id: each is a full scan of the 550,000-row table, ~100 ms of vCPU time. At 15 req/s the database is already ~55% busy and a page takes ~300 ms. As traffic ramps to 35 req/s the scans would need ~120% of the 2 vCPUs: the database answers in ~270 ms, every app thread is held ~470 ms, the app servers top out at ~25 req/s, their queues fill by ~100 s and over a quarter of the requests are turned away there. At 120 s the index is added (the event): the scans become index range scans of ~1.5 ms, the database drops to ~3% busy, the app servers drain their backlog in ~20 s and then serve all 35 req/s in ~205 ms with nothing failing. Same traffic, same servers: one index is the difference.",
+  "seed": 1,
+  "durationSeconds": 240,
+  "nodes": [
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app",
+      "component": "server",
+      "instances": 4
+    },
+    {
+      "id": "db",
+      "component": "database",
+      "queries": {
+        "read": {
+          "counts": {
+            "pk-lookup": 0.6,
+            "unindexed-scan": 0.8
+          },
+          "reason": "The bakery's reads: 60% open a menu item or an order by its id (one pk-lookup each, 0.6 per read) and 40% open a customer's order history, which runs its query twice, the page of orders and a count(*) for the pager, both filtered on customer_id (0.4 × 2 = 0.8 per read). orders has no index on customer_id, so both are unindexed scans of the 550,000-row table (query-profiles.json). Writes (placing an order) are the database's default, one small write transaction."
+        }
+      },
+      "indexed": false
+    }
+  ],
+  "edges": [
+    {
+      "from": "lb",
+      "to": "app"
+    },
+    {
+      "from": "app",
+      "to": "db"
+    }
+  ],
+  "clients": [
+    {
+      "id": "town",
+      "to": "lb",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 15
+          },
+          {
+            "atSeconds": 60,
+            "rps": 35
+          },
+          {
+            "atSeconds": 240,
+            "rps": 35
+          }
+        ]
+      },
+      "mix": {
+        "read": 85,
+        "write": 15
+      },
+      "source": "Rate: ramps from 15 to 35 req/s over a minute (a lunchtime rush), well inside the 4 app servers' derived capacity (4 × 15 = 60 req/s, components/server.json), so only the database can hold them up. Mix: 85% reads (menus, orders, order history) and 15% writes (placing an order), a shop's site browsed more than it is bought from."
+    }
+  ],
+  "events": [
+    {
+      "atSeconds": 120,
+      "node": "db",
+      "indexed": true
+    }
+  ]
+}
