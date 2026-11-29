@@ -1,9 +1,9 @@
 // One node of the data center: its instances as units of its component's
-// silhouette, a floating label, a "×N" badge past the cap and an "off"
-// sign while it is down. Draws what the frame says; decides nothing.
-import { Html, RoundedBox } from "@react-three/drei";
+// silhouette, greyed out while it is down (its label, badge and "off" sign
+// are in NodeLabels.tsx). Draws what the frame says; decides nothing.
+import { RoundedBox } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useLayoutEffect, useMemo, type CSSProperties } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { Color, MeshStandardMaterial } from "three";
 import { useUi } from "../store";
 import { instanceUnits, type PlacedNode } from "./layout";
@@ -27,22 +27,6 @@ export function NodeBlock({ node }: { readonly node: PlacedNode }) {
           <Unit style={style} size={units.size} body={body} accent={accent} />
         </group>
       ))}
-      <Html
-        position={[0, units.top + theme.label.lift, 0]}
-        center
-        zIndexRange={[20, 0]}
-        style={{ pointerEvents: "none" }}
-      >
-        <div style={labelRow}>
-          <span style={label}>{node.id}</span>
-          {units.badge !== null && (
-            <span style={badge} aria-label={`${units.badge} instances`}>
-              ×{units.badge}
-            </span>
-          )}
-          {offline && <span style={offSign}>off</span>}
-        </div>
-      </Html>
     </group>
   );
 }
@@ -228,39 +212,3 @@ function Unit({ style, size, body, accent }: UnitProps) {
     }
   }
 }
-
-const labelRow: CSSProperties = {
-  display: "flex",
-  gap: 4,
-  alignItems: "center",
-  whiteSpace: "nowrap",
-  fontFamily: "system-ui, sans-serif",
-  fontSize: theme.label.fontPx,
-  userSelect: "none",
-};
-const pill: CSSProperties = {
-  padding: "1px 6px",
-  borderRadius: 999,
-  lineHeight: 1.4,
-};
-const label: CSSProperties = {
-  ...pill,
-  color: theme.colors.labelText,
-  background: theme.colors.labelBackground,
-  border: `1px solid ${theme.colors.labelBorder}`,
-};
-const badge: CSSProperties = {
-  ...pill,
-  color: theme.colors.badgeText,
-  background: theme.colors.badgeBackground,
-  fontWeight: 600,
-};
-const offSign: CSSProperties = {
-  ...pill,
-  color: theme.colors.offText,
-  background: theme.colors.offBackground,
-  fontWeight: 700,
-  textTransform: "uppercase",
-  fontSize: theme.label.fontPx - 2,
-  letterSpacing: 0.5,
-};

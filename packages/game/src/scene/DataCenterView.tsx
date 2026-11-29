@@ -16,24 +16,45 @@ import {
   type SceneLayout,
 } from "./layout";
 import { NodeBlock } from "./NodeBlock";
+import { LabelTracker, NodeLabels, type LabelRegistry } from "./NodeLabels";
 import { theme } from "./theme";
 
 export function DataCenterView() {
   const scenarioId = useUi((s) => s.frame?.scenario.id ?? null);
+  // The wiring is fixed per scenario: lay it out again only on a new one.
+  const [current, setCurrent] = useState<{
+    readonly id: string;
+    readonly layout: SceneLayout;
+  } | null>(null);
+  if (scenarioId !== (current?.id ?? null)) {
+    const map = useUi.getState().frame?.scenario.map;
+    setCurrent(
+      scenarioId === null || map === undefined
+        ? null
+        : { id: scenarioId, layout: layoutScene(map) },
+    );
+  }
+  const labels: LabelRegistry = useRef(new Map());
   return (
-    <Canvas orthographic shadows flat dpr={[1, 2]}>
-      <color attach="background" args={[theme.colors.background]} />
-      {/* A new scenario remounts the floor, so its layout and fit start fresh. */}
-      {scenarioId !== null && <DataCenter key={scenarioId} />}
-    </Canvas>
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      <Canvas orthographic shadows flat dpr={[1, 2]}>
+        <color attach="background" args={[theme.colors.background]} />
+        {/* A new scenario remounts the floor, so its fit starts fresh. */}
+        {current !== null && (
+          <DataCenter key={current.id} layout={current.layout} />
+        )}
+        {current !== null && (
+          <LabelTracker layout={current.layout} labels={labels} />
+        )}
+      </Canvas>
+      {current !== null && (
+        <NodeLabels key={current.id} layout={current.layout} labels={labels} />
+      )}
+    </div>
   );
 }
 
-function DataCenter() {
-  // The wiring is fixed per scenario; this component remounts on a new one.
-  const [layout] = useState<SceneLayout>(() =>
-    layoutScene(useUi.getState().frame!.scenario.map),
-  );
+function DataCenter({ layout }: { readonly layout: SceneLayout }) {
   const { ground } = layout;
   const centre = boundsCentre(ground);
   const width = ground.maxX - ground.minX;
