@@ -188,8 +188,22 @@ export function serveQueue(input: QueueInput): QueueResult {
   // lower of the arrival utilization and the servers' effective one. While
   // draining (arrivals below ρe) the rest is a FIFO backlog. Using the lower
   // of the two keeps it continuous across ρ = 1.
+  //
+  // It is also bounded by the queue's headroom: a queue holding Lq of its
+  // capacity K can only fluctuate by the K − Lq slots still free, so the
+  // rest is a standing backlog everyone waits through in FIFO order. As a
+  // saturated queue fills (ρe → fullRho), the wait becomes nearly
+  // deterministic, Lq / capacity, and once that passes the timeout nearly
+  // every request leaving times out: goodput collapses while the servers
+  // stay busy. (Near ρ = 1 a real M/M/c/K queue is more spread out than
+  // this; the cap then overstates how sharp the timeout cliff is.)
+  const headroomWaitMs =
+    outflowRate > 0
+      ? (Math.max(0, queueCapacity - queueDepth) / outflowRate) * MS_PER_SECOND
+      : 0;
   const randomWaitMs = Math.min(
     waitMs,
+    headroomWaitMs,
     sakasegawaWaitMs(Math.min(utilization, rho), servers, serviceTimeMs),
   );
   const fifoWaitMs = waitMs - randomWaitMs;

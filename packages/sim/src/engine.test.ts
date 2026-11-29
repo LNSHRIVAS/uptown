@@ -388,22 +388,23 @@ describe("queueing over time", () => {
     expect(full.errorRate).toBeCloseTo(160 - full.servedRate, 6);
   });
 
-  it("a full queue that holds more work than the timeout allows also times requests out", () => {
-    // 50 queued at 100 req/s is a 0.5 s wait against a 1 s timeout.
-    const full = metrics(
-      run(
-        start(single(160), { seed: 1 }),
-        100,
-        single(160).ingress,
-      ).snapshots.at(-1)!,
+  it("a full queue whose wait passes the timeout serves almost nothing in time", () => {
+    // 50 queued at 100 req/s is a 0.5 s FIFO wait: in time against 1 s,
+    // too late against 0.4 s. The servers are just as busy either way.
+    const inTime = metrics(settled(single(160), 100), "app");
+    const impatient: ComponentSpec = {
+      ...web,
+      id: "impatient",
+      timeoutMs: 400,
+    };
+    const late = metrics(
+      settled({ ...single(160), nodes: [node("app", impatient)] }, 100),
       "app",
     );
-    const patient = metrics(
-      settled({ ...single(160), nodes: [node("app", patientWeb)] }, 100),
-      "app",
-    );
-    expect(full.servedRate).toBeLessThan(patient.servedRate - 5);
-    expect(full.errorRate).toBeGreaterThan(patient.errorRate + 5);
+    expect(inTime.servedRate).toBeGreaterThan(97);
+    expect(late.servedRate).toBeLessThan(1);
+    expect(late.errorRate).toBeCloseTo(160 - late.servedRate, 6);
+    expect(late.queueDepth).toBeCloseTo(web.queueCapacity, 6);
   });
 
   it("drains the queue after a spike, then returns to normal latency", () => {

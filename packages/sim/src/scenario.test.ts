@@ -86,7 +86,10 @@ describe("runScenario", () => {
     const end = at(120);
     expect(end.nodes[0]!.utilization).toBeCloseTo(2);
     expect(end.nodes[0]!.queueDepth).toBeCloseTo(511, 0);
-    expect(end.totals.errorFraction).toBeGreaterThan(0.5);
+    // Its 511 / 15 ≈ 34 s FIFO wait is past the 30 s timeout: goodput
+    // collapses to ~0 while the server stays busy.
+    expect(end.totals.errorFraction).toBeGreaterThan(0.99);
+    expect(end.totals.throughput).toBeLessThan(0.15);
   });
 });
 

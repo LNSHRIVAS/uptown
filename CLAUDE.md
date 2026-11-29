@@ -76,7 +76,11 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle node reports p99 = S;
   draining gives p50 ≈ p99 ≈ S + backlog/capacity plus the small tail.
   Successful requests never wait past the timeout, so the wait is capped at
-  it. Document any change to this.
+  it. The random part is also capped by the queue's headroom,
+  (queueCapacity − Lq) / outflow: a nearly full queue cannot fluctuate
+  much, so a saturated node's wait is FIFO, ≈ Lq / capacity. Once that
+  passes the timeout, goodput collapses to ~0 while the servers stay busy.
+  Document any change to this.
 - **Queue state**: each node's N (by request type) is carried in
   `Sim.queues` between ticks as plain immutable data, so overload builds up
   over time and drains afterwards.
