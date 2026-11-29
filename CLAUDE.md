@@ -81,15 +81,60 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   much, so a saturated node's wait is FIFO, ≈ Lq / capacity. Once that
   passes the timeout, goodput collapses to ~0 while the servers stay busy.
   Document any change to this.
+- **Synchronous calls**: an edge has a mode, "sync" (default) or "async".
+  A sync call holds the caller's thread until the downstream answers, so
+  a slow downstream ties up upstream capacity and failures cascade:
+  - call shares: of the requests at node i (by type mix), the share calling
+    edge e is f_e = Σ_t mix_t × [e carries t] / k_t, with k_t the edges
+    accepting type t (the same even split routing uses)
+  - downstream time D_i = min(T_i, Σ_sync e f_e × R_to(e)), capped at the
+    caller's timeout because the caller then gives up and frees the thread
+  - effective service time S_eff = S + D drives capacity, ρ, Sakasegawa and
+    the fluid queue. N carries over when S_eff changes (occupancy does not
+    depend on S), so only the drain rate moves
+  - the response a caller sees from node j is
+    R_j = (1 − dropShare_j) × (S_eff,j + min(Wq_j, T_j)): dropped calls are
+    rejected at once (fail fast), the rest hold the caller for S_eff plus
+    the mean wait, which j's timeout caps
+  - timeout: a request at i fails when its wait plus D passes T, so the
+    queue's timeout formula uses the budget T − D. S itself stays outside
+    the timeout, as for a node that calls nothing; successful requests
+    take at most T + S
+  - **one-tick lag**: nodes are served in topological order, callers before
+    their downstreams, so D uses each downstream's R from the *previous*
+    tick (`Sim.responseMs`, seeded with each node's own S). The loop is
+    negative feedback (a slower downstream makes the caller serve less,
+    which unloads the downstream) and the carried N damps it; tests check
+    that a busy chain settles to a steady state with D = R downstream
+  - errors: `NodeMetrics.errorRate` is what failed *at* a node;
+    `downstreamErrorRate` is the node's sync calls that failed further
+    down, from this tick (reporting only, no lag):
+    fail_j = own_j + (1 − own_j) × Σ_sync f_e × fail_to(e). System totals
+    count each failure once, where it happened, so requests are conserved:
+    offered = throughput + errors + change in ΣN
+  - async edges do not hold the thread, add nothing to D and their failures
+    are not the caller's. Their traffic is otherwise accounted as today;
+    fire-and-forget completion comes with the queue component
+  - simplifications: the caller forwards to its downstream what it served
+    (sequential flow accounting), so the downstream sees the load about one
+    S_eff later than in reality (steady-state rates are identical); D is
+    the downstream's *mean* response, taken as fixed (no spread), so a
+    caller whose D crosses its timeout flips from passing to failing
+    sharply; dropped calls fail fast, whereas a full Linux listen backlog
+    silently drops SYNs and the client retries for seconds
 - **Queue state**: each node's N (by request type) is carried in
   `Sim.queues` between ticks as plain immutable data, so overload builds up
   over time and drains afterwards.
 - **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
-  utilization, queueDepth, p50, p99, cost}, plus system totals {offered,
+  downstreamErrorRate, utilization, queueDepth, p50, p99, cost,
+  downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R)}, plus system totals {offered,
   throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
-  its nodes' p50s/p99s. Summing percentiles overstates the true end-to-end
-  percentile (tails rarely line up), so it is conservative. Across several
+  its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
+  spends in sync calls; the path counts each node's own part (p − D) so
+  that time is counted once, at the downstream that spends it. Summing
+  percentiles overstates the true end-to-end percentile (tails rarely line
+  up), so it is conservative. Across several
   paths, p50 is traffic-weighted over the paths that complete requests and
   p99 is the worst such path's.
 - **Traffic** is an input to step(), not part of the topology: each tick

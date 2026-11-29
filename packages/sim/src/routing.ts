@@ -55,3 +55,24 @@ export function routeServed(
   }
   return { forwarded, completed };
 }
+
+/**
+ * The share of a node's requests that call each of its outgoing edges, in
+ * the order given, for requests in the proportions of `mix`. Uses the same
+ * even split as routeServed: a type accepted by k edges sends 1/k of its
+ * requests down each. A type no edge accepts calls nothing, so the shares
+ * sum to the fraction of requests that call any edge. All 0 for an empty mix.
+ */
+export function callShares(mix: TrafficMix, edges: readonly Edge[]): number[] {
+  const total = REQUEST_TYPES.reduce((sum, t) => sum + mix[t], 0);
+  const shares = edges.map(() => 0);
+  if (total <= 0) return shares;
+  for (const type of REQUEST_TYPES) {
+    if (mix[type] <= 0) continue;
+    const accepting = edges.filter((e) => carries(e, type)).length;
+    edges.forEach((edge, i) => {
+      if (carries(edge, type)) shares[i]! += mix[type] / total / accepting;
+    });
+  }
+  return shares;
+}

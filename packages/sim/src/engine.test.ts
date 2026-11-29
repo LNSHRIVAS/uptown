@@ -34,6 +34,15 @@ const lb: ComponentSpec = {
   timeoutMs: 1_000,
 };
 
+// A load balancer holds a connection, not a whole thread, per request in
+// flight: with this many it never runs out while it waits on a slow
+// downstream, so tests of the nodes behind it are not confounded by it.
+const wideLb: ComponentSpec = {
+  ...lb,
+  id: "wide-lb",
+  concurrencyPerInstance: 10_000,
+};
+
 // The same server with a timeout long enough that a full queue never trips it.
 const patientWeb: ComponentSpec = { ...web, id: "patient", timeoutMs: 60_000 };
 
@@ -238,7 +247,7 @@ describe("traffic flow", () => {
 
   it("once an overloaded node's queue is full, it serves at about capacity and fails the excess", () => {
     const t: Setup = {
-      nodes: [node("lb", lb), node("app", patientWeb), node("db", lb)],
+      nodes: [node("lb", wideLb), node("app", patientWeb), node("db", lb)],
       edges: [
         { from: "lb", to: "app" },
         { from: "app", to: "db" },
@@ -253,11 +262,15 @@ describe("traffic flow", () => {
 
     const last = snapshots.at(-1)!;
     const app = metrics(last, "app");
-    expect(app.utilization).toBeCloseTo(2.5);
+    // app's threads also wait on its sync call to db, so its capacity is
+    // 2 × 1000 / S_eff: a little under the 100 req/s of S alone.
+    const capacity = (2 * 1000) / app.effectiveServiceMs;
+    expect(app.effectiveServiceMs).toBeGreaterThan(web.serviceTimeMs);
+    expect(app.utilization).toBeCloseTo(app.arrivalRate / capacity, 6);
     expect(app.queueDepth).toBeCloseTo(web.queueCapacity, 6);
-    expect(app.servedRate).toBeGreaterThan(97);
-    expect(app.servedRate).toBeLessThanOrEqual(100);
-    expect(app.errorRate).toBeCloseTo(250 - app.servedRate, 6);
+    expect(app.servedRate).toBeGreaterThan(0.97 * capacity);
+    expect(app.servedRate).toBeLessThanOrEqual(capacity);
+    expect(app.errorRate).toBeCloseTo(app.arrivalRate - app.servedRate, 6);
     // Only what app served reaches the database.
     expect(metrics(last, "db").arrivalRate).toBeCloseTo(app.servedRate, 6);
     expect(last.totals.throughput).toBeCloseTo(app.servedRate, 6);
@@ -265,7 +278,7 @@ describe("traffic flow", () => {
 
   it("conserves requests once queues are full: offered = completed + errors", () => {
     const t: Setup = {
-      nodes: [node("lb", lb), node("a"), node("b", web, 3), node("db")],
+      nodes: [node("lb", wideLb), node("a"), node("b", web, 3), node("db")],
       edges: [
         { from: "lb", to: "a" },
         { from: "lb", to: "b" },
@@ -274,7 +287,7 @@ describe("traffic flow", () => {
       ],
       ingress: [{ to: "lb", rates: { read: 300, write: 120, static: 7 } }],
     };
-    const { snapshots } = run(start(t, { seed: 1 }), 50, t.ingress);
+    const { snapshots } = run(start(t, { seed: 1 }), 300, t.ingress);
     const { totals } = snapshots.at(-1)!;
     expect(totals.throughput + totals.errorRate).toBeCloseTo(
       totals.offeredRate,

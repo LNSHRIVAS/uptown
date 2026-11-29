@@ -1,6 +1,11 @@
 // Topology checks and ordering. Pure functions over plain data.
 
-import { REQUEST_TYPES, type EdgeFilter, type Topology } from "./types";
+import {
+  EDGE_MODES,
+  REQUEST_TYPES,
+  type EdgeFilter,
+  type Topology,
+} from "./types";
 
 /** Thrown when a topology cannot be simulated. The message says what to fix. */
 export class TopologyError extends Error {
@@ -73,6 +78,11 @@ export function validateTopology(topology: Topology): void {
     if (edge.filter !== undefined && !EDGE_FILTERS.includes(edge.filter)) {
       throw new TopologyError(
         `Edge ${edge.from} → ${edge.to} has unknown filter "${String(edge.filter)}"; expected one of ${EDGE_FILTERS.join(", ")}`,
+      );
+    }
+    if (edge.mode !== undefined && !EDGE_MODES.includes(edge.mode)) {
+      throw new TopologyError(
+        `Edge ${edge.from} → ${edge.to} has unknown mode "${String(edge.mode)}"; expected one of ${EDGE_MODES.join(", ")}`,
       );
     }
   }
