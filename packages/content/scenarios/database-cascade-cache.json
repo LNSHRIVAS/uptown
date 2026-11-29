@@ -1,6 +1,6 @@
 {
   "name": "A cache in front of the database keeps the app servers up",
-  "description": "The database-cascade setup (the same ramp from 15 to 39 req/s, balancer, three app servers and 50 ms database), with a Redis cache between the app servers and the database. The cache answers 93% of reads itself (its default hit rate) in 0.7 ms and sends the misses and every write on to the database: 0.9 \u00d7 0.07 + 0.1 \u2248 16% of the traffic. So the database runs at about a sixth of the load it saw before (16% instead of up to 72%), answers near its bare 50 ms, and each Puma thread is held ~209 ms (200 ms of its own work plus the cache's ~9 ms) instead of ~305 ms. The servers then carry ~43 req/s, above the 39 offered: they run at ~91% with a handful of requests queued, and nothing fails.",
+  "description": "The database-cascade setup (the same ramp from 675 to 1,850 req/s, balancer, three groups of 45 app servers and PostgreSQL database), with a Redis cache between the app servers and the database. The cache answers 93% of reads itself (its default hit rate) in 0.7 ms and sends the misses and every write on to the database: 0.9 × 0.07 + 0.1 ≈ 16% of the traffic, a write-heavier mix (S ≈ 13.8 ms). So the database runs at about a fifth of its pool (~21% instead of up to 97%), answers near its bare service time, and each Puma thread is held ~203 ms (200 ms of its own work plus the cache's ~3 ms, which includes the misses' wait on the database) instead of ~225 ms. The servers then carry ~2,000 req/s, above the 1,850 offered: they run at ~93% with a handful of requests queued, and nothing fails.",
   "seed": 1,
   "durationSeconds": 180,
   "nodes": [
@@ -10,15 +10,18 @@
     },
     {
       "id": "app1",
-      "component": "server"
+      "component": "server",
+      "instances": 45
     },
     {
       "id": "app2",
-      "component": "server"
+      "component": "server",
+      "instances": 45
     },
     {
       "id": "app3",
-      "component": "server"
+      "component": "server",
+      "instances": 45
     },
     {
       "id": "cache",
@@ -26,17 +29,7 @@
     },
     {
       "id": "db",
-      "component": "server",
-      "overrides": {
-        "serviceTimeMs": {
-          "value": 50,
-          "reason": "Stand-in until the database component exists: a 50 ms query, a moderately heavy one (a join or an aggregate rather than a primary-key lookup), chosen so the database adds clearly to the app servers' 200 ms."
-        },
-        "concurrencyPerInstance": {
-          "value": 2,
-          "reason": "Stand-in until the database component exists: a small 2-vCPU database whose CPU-bound queries run one per core, so it serves 2 \u00d7 1000 / 50 ms = 40 req/s at most."
-        }
-      }
+      "component": "database"
     }
   ],
   "edges": [
@@ -78,15 +71,15 @@
         "points": [
           {
             "atSeconds": 0,
-            "rps": 15
+            "rps": 675
           },
           {
             "atSeconds": 120,
-            "rps": 39
+            "rps": 1850
           },
           {
             "atSeconds": 180,
-            "rps": 39
+            "rps": 1850
           }
         ]
       },
@@ -94,7 +87,7 @@
         "read": 90,
         "write": 10
       },
-      "source": "Rate: ramps from a third of the three servers' derived capacity (3 \u00d7 15 req/s, components/server.json) to 39 req/s, still below that 45 req/s, so only the time spent waiting on the database can saturate them. Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
+      "source": "Rate: ramps from a third of the three app servers' derived capacity (3 nodes × 45 instances × 15 req/s = 2,025 req/s, components/server.json) to 1,850 req/s, still below that, so only the time spent waiting on the database can saturate them. The ramp is scaled up from the earlier 15 → 39 req/s (the shape and the share of app capacity are kept, the peak is a little higher): a real database answers in ~11 ms, so it only slows a 200 ms app server once its connection pool is nearly busy, at ~1,860 req/s for this mix (components/database.json). Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
     }
   ]
 }

@@ -1,6 +1,7 @@
 import cascadeCacheDown from "@uptown/content/scenarios/database-cascade-cache-down.json";
 import cascadeCache from "@uptown/content/scenarios/database-cascade-cache.json";
 import cascade from "@uptown/content/scenarios/database-cascade.json";
+import writeHeavy from "@uptown/content/scenarios/database-write-heavy.json";
 import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
 import ok from "@uptown/content/scenarios/single-server-ok.json";
@@ -123,6 +124,30 @@ describe("parseScenario", () => {
     expect(withOverride({ serviceTimeMs: { value: -5, reason: "x" } })).toThrow(
       /serviceTimeMs/,
     );
+  });
+
+  it("builds a database node with its read and write service times, which a node may override", () => {
+    const scenario = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "app", component: "database" },
+        {
+          id: "db2",
+          component: "database",
+          overrides: {
+            writeServiceTimeMs: { value: 40, reason: "a heavier write" },
+          },
+        },
+      ],
+    });
+    // The client sends to "app"; here that node is a database.
+    const [db, db2] = scenario.topology.nodes;
+    expect(db?.spec.id).toBe("database");
+    expect(db?.spec.writeServiceTimeMs).toBeGreaterThan(
+      db!.spec.readServiceTimeMs!,
+    );
+    expect(db2?.spec.writeServiceTimeMs).toBe(40);
+    expect(db2?.spec.readServiceTimeMs).toBe(db?.spec.readServiceTimeMs);
   });
 
   it("reads events in time order and checks the nodes they name", () => {
@@ -335,64 +360,77 @@ describe("database-cascade", () => {
   const at = (t: number) => seconds[t - 1]!;
   const node = (t: number, id: string, s = seconds): NodeMetrics =>
     s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+  const apps = ["app1", "app2", "app3"];
 
-  it("is healthy at low traffic", () => {
+  it("uses the real database component, with no stand-in overrides", () => {
+    const db = cascade.nodes.find((n) => n.id === "db")!;
+    expect(db).toEqual({ id: "db", component: "database" });
+    const scenario = parseScenario(cascade);
+    const spec = scenario.topology.nodes.find((n) => n.id === "db")!.spec;
+    expect(spec.id).toBe("database");
+    expect(spec.concurrencyPerInstance).toBe(20);
+  });
+
+  it("is healthy at low traffic: the database answers in about its bare service time", () => {
     expect(at(20).totals.errorRate).toBeLessThan(1e-6);
     expect(node(20, "app1").utilization).toBeLessThan(0.6);
-    expect(node(20, "db").utilization).toBeLessThan(0.5);
+    expect(node(20, "db").utilization).toBeLessThan(0.6);
+    // 0.9 × 10.2 + 0.1 × 16 ≈ 10.8 ms: the mix's service time.
+    expect(node(20, "db").effectiveServiceMs).toBeCloseTo(10.78, 1);
+    expect(node(20, "db").responseMs).toBeLessThan(11.5);
   });
 
-  it("the app servers saturate while the database stays well below 100%", () => {
+  it("near its pool's limit the database slows, and the app servers saturate on its wait", () => {
     const end = at(170);
-    for (const id of ["app1", "app2", "app3"]) {
-      expect(node(170, id).utilization).toBeGreaterThan(0.98);
-      expect(node(170, id).queueDepth).toBeGreaterThan(50);
+    const db = node(170, "db");
+    expect(db.utilization).toBeGreaterThan(0.95);
+    expect(db.utilization).toBeLessThan(1);
+    // Requests wait for one of PgBouncer's 20 connections.
+    expect(db.queueDepth).toBeGreaterThan(10);
+    expect(db.responseMs).toBeGreaterThan(2 * node(20, "db").responseMs);
+    for (const id of apps) {
+      expect(node(170, id).utilization).toBeGreaterThan(1);
+      expect(node(170, id).queueDepth).toBeGreaterThan(500);
     }
-    for (const s of seconds) {
-      const db = s.nodes.find((n) => n.nodeId === "db")!;
-      expect(db.utilization).toBeLessThan(0.8);
-    }
-    // Throughput tops out near 29 req/s, below both the servers' own 45
-    // and the 9 × 1000 / 250 ms = 36 the database's bare 50 ms would allow:
-    // its queueing delay costs the rest.
+    // Throughput tops out near 1,800 req/s, below both the servers' own
+    // 2,025 and the ~1,920 the database's bare 10.8 ms would allow: its
+    // queueing delay costs the rest.
     const peak = Math.max(...seconds.map((s) => s.totals.throughput));
-    expect(peak).toBeGreaterThan(28);
-    expect(peak).toBeLessThan(30);
-    // The backlog keeps building at the servers until their queue waits
-    // near the 30 s timeout: then requests time out there, before calling
-    // the database, and goodput sinks below the peak.
-    expect(end.totals.offeredRate).toBeCloseTo(39, 6);
-    expect(end.totals.p50Ms).toBeGreaterThan(10_000);
-    expect(end.totals.errorRate).toBeGreaterThan(5);
-    expect(end.totals.throughput).toBeLessThan(peak - 3);
+    expect(peak).toBeGreaterThan(1_780);
+    expect(peak).toBeLessThan(1_820);
+    expect(end.totals.offeredRate).toBeCloseTo(1_850, 6);
+    expect(end.totals.errorRate).toBeGreaterThan(40);
   });
 
-  it("the app servers stay the bottleneck: the balancer never saturates or queues", () => {
+  it("the errors show at the app servers, not at the database or the balancer", () => {
     for (const s of seconds) {
       const lb = s.nodes.find((n) => n.nodeId === "lb")!;
+      const db = s.nodes.find((n) => n.nodeId === "db")!;
       expect(lb.utilization).toBeLessThan(0.05);
       expect(lb.queueDepth).toBeLessThan(1);
-      for (const id of ["app1", "app2", "app3"]) {
-        const app = s.nodes.find((n) => n.nodeId === id)!;
-        expect(app.utilization).toBeGreaterThan(lb.utilization);
-      }
+      expect(lb.errorRate).toBeLessThan(1e-6);
+      expect(db.errorRate).toBeLessThan(1e-6);
     }
+    const errorsAtApps = apps.reduce(
+      (sum, id) => sum + node(170, id).errorRate,
+      0,
+    );
+    expect(errorsAtApps).toBeCloseTo(at(170).totals.errorRate, 6);
     // Past saturation the backlog keeps building at the servers.
-    expect(node(180, "app1").queueDepth).toBeGreaterThan(
-      node(130, "app1").queueDepth + 100,
+    expect(node(140, "app1").queueDepth).toBeGreaterThan(
+      node(120, "app1").queueDepth + 200,
     );
   });
 
   it("each server thread is held for its own 200 ms plus the database's response", () => {
-    // At 110 s: saturated, before timeouts thin out the database's load.
-    const app = node(110, "app1");
-    const db = node(110, "db");
-    expect(db.responseMs).toBeGreaterThan(90); // 50 ms S + queueing
+    const app = node(170, "app1");
+    const db = node(170, "db");
     expect(app.downstreamMs).toBeCloseTo(db.responseMs, 0);
     expect(app.effectiveServiceMs).toBeCloseTo(200 + db.responseMs, 0);
+    expect(app.effectiveServiceMs).toBeGreaterThan(220);
   });
 
-  it("with a fast database the same servers carry all 39 req/s", () => {
+  it("with a faster database the same servers carry all 1,850 req/s", () => {
     const fast = secondsOf({
       ...cascade,
       nodes: cascade.nodes.map((n) =>
@@ -400,17 +438,23 @@ describe("database-cascade", () => {
           ? {
               ...n,
               overrides: {
-                ...n.overrides,
-                serviceTimeMs: { value: 1, reason: "test: a fast database" },
+                readServiceTimeMs: {
+                  value: 2,
+                  reason: "test: a fast database",
+                },
+                writeServiceTimeMs: {
+                  value: 3,
+                  reason: "test: a fast database",
+                },
               },
             }
           : n,
       ),
     });
     const end = fast.at(-10)!;
-    expect(end.totals.throughput).toBeCloseTo(39, 1);
+    expect(end.totals.throughput).toBeCloseTo(1_850, 1);
     expect(end.totals.errorRate).toBeLessThan(1e-6);
-    expect(node(170, "app1", fast).utilization).toBeLessThan(0.9);
+    expect(node(170, "app1", fast).utilization).toBeLessThan(0.95);
   });
 });
 
@@ -441,10 +485,10 @@ describe("database-cascade-cache: the same setup with a cache in front of the da
 
   it("serves the whole peak without errors, where the before run melts", () => {
     const end = after.at(-1)!;
-    expect(end.totals.throughput).toBeCloseTo(39, 1);
+    expect(end.totals.throughput).toBeCloseTo(1_850, 1);
     for (const s of after) expect(s.totals.errorRate).toBeLessThan(1e-6);
-    expect(before.at(-1)!.totals.throughput).toBeLessThan(25);
-    expect(before.at(-1)!.totals.errorRate).toBeGreaterThan(5);
+    expect(before.at(-1)!.totals.throughput).toBeLessThan(1_820);
+    expect(before.at(-1)!.totals.errorRate).toBeGreaterThan(40);
   });
 
   it("keeps the app queues near empty", () => {
@@ -455,44 +499,47 @@ describe("database-cascade-cache: the same setup with a cache in front of the da
         );
       }
     }
-    expect(node(before, 180, "app1").queueDepth).toBeGreaterThan(200);
+    expect(node(before, 180, "app1").queueDepth).toBeGreaterThan(500);
   });
 
-  it("drops the database's utilization in proportion to the misses", () => {
-    // At 20 s both runs are healthy and offer the same load, so the ratio
-    // is the share of traffic that still reaches the database.
-    const ratio =
-      node(after, 20, "db").utilization / node(before, 20, "db").utilization;
-    expect(ratio).toBeCloseTo(missShare, 2);
-    expect(node(after, 20, "db").arrivalRate).toBeCloseTo(
+  it("the database sees only the misses and the writes, a write-heavier mix", () => {
+    const db = node(after, 20, "db");
+    expect(db.arrivalRate).toBeCloseTo(
       missShare * after[19]!.totals.offeredRate,
-      1,
+      0, // within a tick's worth of the ramp
     );
-    const peak = (s: Snapshot[]) =>
+    // Its service time follows that mix: 0.063 reads at 10.2 ms and 0.1
+    // writes at 16 ms, ≈ 13.8 ms, above the 10.8 ms of the full mix.
+    const s = (0.9 * 0.07 * 10.2 + 0.1 * 16) / missShare;
+    expect(db.effectiveServiceMs).toBeCloseTo(s, 1);
+    expect(db.effectiveServiceMs).toBeGreaterThan(
+      node(before, 20, "db").effectiveServiceMs,
+    );
+    const peak = (x: Snapshot[]) =>
       Math.max(
-        ...s.map((x) => x.nodes.find((n) => n.nodeId === "db")!.utilization),
+        ...x.map((y) => y.nodes.find((n) => n.nodeId === "db")!.utilization),
       );
-    expect(peak(after)).toBeLessThan(0.2);
-    expect(peak(before)).toBeGreaterThan(0.7);
+    expect(peak(after)).toBeLessThan(0.25);
+    expect(peak(before)).toBeGreaterThan(0.95);
   });
 
   it("cuts each app thread's time: hits answer in the cache's 0.7 ms", () => {
     const cache = node(after, 170, "cache");
     const db = node(after, 170, "db");
-    expect(cache.completedRate).toBeCloseTo(0.9 * 0.93 * 39, 1);
+    expect(cache.completedRate).toBeCloseTo(0.9 * 0.93 * 1_850, 1);
     // R_cache = 0.7 ms + the misses' share of the database's response.
     expect(cache.responseMs).toBeCloseTo(0.7 + missShare * db.responseMs, 1);
-    expect(cache.responseMs).toBeLessThan(10);
+    expect(cache.responseMs).toBeLessThan(5);
     // Cache-aside: the apps wait on the database, the cache only looks up.
     expect(cache.downstreamMs).toBe(0);
-    expect(cache.utilization).toBeLessThan(0.001);
+    expect(cache.inCall).toBe(0);
     for (const id of apps) {
       expect(node(after, 170, id).downstreamMs).toBeCloseTo(
         cache.responseMs,
         1,
       );
-      expect(node(after, 170, id).effectiveServiceMs).toBeLessThan(210);
-      expect(node(before, 110, id).effectiveServiceMs).toBeGreaterThan(290);
+      expect(node(after, 170, id).effectiveServiceMs).toBeLessThan(205);
+      expect(node(before, 170, id).effectiveServiceMs).toBeGreaterThan(220);
     }
   });
 });
@@ -503,7 +550,7 @@ describe("database-cascade-cache-down", () => {
     seconds[t - 1]!.nodes.find((n) => n.nodeId === id)!;
 
   it("with the cache down every read goes to the database and the app servers saturate", () => {
-    expect(node(129, "db").arrivalRate).toBeLessThan(7);
+    expect(node(129, "db").arrivalRate).toBeLessThan(0.17 * 1_850);
     expect(node(140, "cache").down).toBe(true);
     expect(node(140, "cache").errorRate).toBe(0);
     // The bypassed cache hands everything that reaches it to the database.
@@ -512,20 +559,84 @@ describe("database-cascade-cache-down", () => {
       6,
     );
     expect(node(140, "cache").completedRate).toBe(0);
-    expect(node(140, "app1").effectiveServiceMs).toBeGreaterThan(290);
+    expect(node(140, "db").utilization).toBeGreaterThan(0.95);
+    expect(node(140, "app1").effectiveServiceMs).toBeGreaterThan(220);
     expect(node(159, "app1").queueDepth).toBeGreaterThan(
-      node(130, "app1").queueDepth + 50,
+      node(130, "app1").queueDepth + 300,
     );
-    expect(seconds[158]!.totals.errorRate).toBeGreaterThan(0.5);
+    expect(seconds[159]!.totals.errorRate).toBeGreaterThan(10);
   });
 
   it("when the cache returns the servers drain the backlog with no errors", () => {
-    expect(node(165, "cache").down).toBe(false);
-    expect(seconds[164]!.totals.throughput).toBeGreaterThan(41);
+    expect(node(162, "cache").down).toBe(false);
+    expect(seconds[161]!.totals.throughput).toBeGreaterThan(1_950);
     for (const s of seconds.slice(162))
       expect(s.totals.errorRate).toBeLessThan(1e-6);
-    expect(node(240, "app1").queueDepth).toBeLessThan(
-      node(165, "app1").queueDepth / 3,
+    expect(node(180, "app1").queueDepth).toBeLessThan(10);
+  });
+});
+
+describe("database-write-heavy: payday writes swamp one database", () => {
+  const seconds = secondsOf(writeHeavy);
+  const node = (t: number, id: string, s = seconds): NodeMetrics =>
+    s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+  const S = { read: 10.2, write: 16 }; // components/database.json
+  const mixS = (reads: number, writes: number) =>
+    (reads * S.read + writes * S.write) / (reads + writes);
+
+  it("runs on one database instance", () => {
+    const dbs = parseScenario(writeHeavy).topology.nodes.filter(
+      (n) => n.spec.id === "database",
+    );
+    expect(dbs).toHaveLength(1);
+    expect(dbs[0]!.instances).toBe(1);
+  });
+
+  it("starts healthy, and the database's service time rises as the mix shifts to writes", () => {
+    expect(seconds[9]!.totals.errorRate).toBeLessThan(1e-6);
+    // 500 reads and ~190 writes/s at 10 s; 500 and 1,200 at the peak.
+    expect(node(10, "db").effectiveServiceMs).toBeCloseTo(
+      mixS(500, 100 + (1_100 * 10) / 120),
+      0,
+    );
+    expect(node(170, "db").effectiveServiceMs).toBeCloseTo(mixS(500, 1_200), 1);
+    expect(node(170, "db").effectiveServiceMs).toBeGreaterThan(
+      node(10, "db").effectiveServiceMs + 2,
+    );
+  });
+
+  it("the database saturates and turns requests away; the app servers and balancer do not", () => {
+    const db = node(170, "db");
+    expect(db.utilization).toBeGreaterThan(1.1);
+    expect(db.queueDepth).toBeCloseTo(80, 0); // PgBouncer's waiting clients
+    expect(db.errorRate).toBeGreaterThan(250);
+    // It still commits what its pool can at this mix: 20 × 1000 / 14.3 ms.
+    expect(db.servedRate).toBeLessThan(20_000 / mixS(500, 1_200));
+    expect(db.servedRate).toBeGreaterThan(0.97 * (20_000 / mixS(500, 1_200)));
+    const end = seconds.at(-1)!;
+    expect(db.errorRate).toBeCloseTo(end.totals.errorRate, 6);
+    for (const id of ["app1", "app2"]) {
+      expect(node(170, id).utilization).toBeLessThan(0.95);
+      expect(node(170, id).errorRate).toBeLessThan(1e-6);
+    }
+    expect(node(170, "lb").utilization).toBeLessThan(0.05);
+    // Before the deposits fill the pool, nothing fails.
+    for (const s of seconds.slice(0, 85))
+      expect(s.totals.errorRate).toBeLessThan(1e-6);
+  });
+
+  it("the write path is the bottleneck: the same load as reads alone is fine", () => {
+    const asReads = secondsOf({
+      ...writeHeavy,
+      clients: writeHeavy.clients.map((c) => ({ ...c, mix: { read: 100 } })),
+    });
+    const end = asReads.at(-1)!;
+    expect(end.totals.offeredRate).toBeCloseTo(1_700, 6);
+    expect(end.totals.throughput).toBeCloseTo(1_700, 1);
+    for (const s of asReads) expect(s.totals.errorRate).toBeLessThan(1e-6);
+    expect(node(170, "db", asReads).utilization).toBeCloseTo(
+      (1_700 * S.read) / 20_000,
+      2,
     );
   });
 });

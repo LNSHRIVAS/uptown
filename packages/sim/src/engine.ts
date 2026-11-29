@@ -22,6 +22,7 @@ import {
 } from "./types";
 import { createRng } from "./rng";
 import { serveQueue } from "./queue";
+import { mixServiceTimeMs } from "./service";
 import { callShares, carries, routeServed } from "./routing";
 import { TopologyError } from "./topology";
 
@@ -615,10 +616,21 @@ function serveNode(
 } {
   const { spec, instances } = node;
   const arrivalRate = sumMix(arrival.live) + sumMix(arrival.abandoned);
+  const waiting = (flow: keyof Flows) =>
+    mapMix((t) => queued[flow][t] + arrival[flow][t] * dtSeconds);
+  const live = waiting("live");
+  const gone = waiting("abandoned");
+  // S follows the request mix at the node (carried over and arriving, live
+  // and abandoned alike): a write-heavy backlog keeps it high until it
+  // drains. See mixServiceTimeMs.
+  const serviceTimeMs = mixServiceTimeMs(
+    spec,
+    mapMix((t) => live[t] + gone[t]),
+  );
   const q = serveQueue({
     arrivalRate,
     servers: instances * spec.concurrencyPerInstance,
-    serviceTimeMs: spec.serviceTimeMs,
+    serviceTimeMs,
     downstreamMs,
     queueCapacity: spec.queueCapacity,
     timeoutMs: spec.timeoutMs,
@@ -626,10 +638,6 @@ function serveNode(
     inSystem: sumMix(queued.live) + sumMix(queued.abandoned),
   });
 
-  const waiting = (flow: keyof Flows) =>
-    mapMix((t) => queued[flow][t] + arrival[flow][t] * dtSeconds);
-  const live = waiting("live");
-  const gone = waiting("abandoned");
   const totalWaiting = sumMix(live) + sumMix(gone);
   const share = (mix: TrafficMix) => (t: RequestType) =>
     totalWaiting === 0 ? 0 : mix[t] / totalWaiting;

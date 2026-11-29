@@ -93,8 +93,10 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   detection is instant; real health checks take a few intervals.
 - **Each tick**, for every node in topological order:
   - arrival rate λ = sum of inbound rates
-  - servers c = instances × concurrencyPerInstance (e.g. Puma threads);
+  - servers c = instances × concurrencyPerInstance (e.g. Puma threads, or
+    a database's connection pool);
     capacity = c × 1000 / S (throughput is derived from S, never stored)
+  - S follows the request mix (see "Service time by request type")
   - utilization ρ = λ / capacity
   - one continuous queue model on both sides of ρ = 1 (pointwise stationary
     fluid flow approximation): the node carries N, requests waiting or in
@@ -212,13 +214,51 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   up), so it is conservative. Across several
   paths, p50 is traffic-weighted over the paths that complete requests and
   p99 is the worst such path's.
+- **Service time by request type**: a component may set
+  `readServiceTimeMs` and `writeServiceTimeMs` beside `serviceTimeMs`,
+  which covers every type without its own (`serviceTimeFor`). A node's S
+  is then the mean over the requests at it this tick, by type:
+  S_mix = Σ_t n_t × S_t / Σ_t n_t, with n_t its carried N plus this tick's
+  arrivals, live and abandoned alike (`mixServiceTimeMs`). S_mix is used
+  wherever S is: capacity c × 1000 / (S_mix + D), ρ, Sakasegawa, the N ↔ ρe
+  mapping and the latency percentiles. Because n counts what is at the
+  node, a backlog of writes keeps S high until it drains, and a shift
+  towards writes lowers capacity at the same total rate. Simplifications:
+  all types share one FIFO queue and see the same wait (a read waits
+  behind writes, as for a shared pool); the mixed service time is treated
+  as exponential with mean S_mix, whereas a mix of two service times is
+  more variable (SCV > 1), so real waits run somewhat longer
+  (Allen–Cunneen would scale Wq by (1 + SCV) / 2); the percentiles use
+  S_mix for every request, so a node reports one latency, not one per
+  type.
+- **Database** (`components/database.json`, PostgreSQL primary behind
+  PgBouncer): its concurrency is the connection pool (PgBouncer's
+  `default_pool_size`, 20), not threads: at most that many queries run at
+  once, however many threads its callers have, and the rest wait in the
+  pooler's queue (`max_client_conn` − pool) up to `query_wait_timeout`;
+  beyond that queue a client is refused at once. Read and write times are
+  derived by Little's law from pgbench select-only and TPC-B throughput on
+  one instance, so the pool's derived capacity is the measured rate. It
+  works as a cache-aside downstream: on a miss the app's thread is held
+  and the database does the work.
+- **Requirement checks** (`requirements.ts`): the one kind of rule-based
+  check allowed (principle 2). A data store states `supportsTransactions`,
+  `supportsJoins` and `consistency` ("strong" | "eventual") in its
+  content; a component without them stores no data. `writePathStores`
+  follows the edges that carry writes from a service's entry node to the
+  nodes where writes end (a cache-aside cache forwards writes, so the
+  database behind it is the store); `checkRequirements` reports each
+  requirement (`needsTransactions`, `needsJoins`, `needsStrongConsistency`)
+  a store there does not meet, with a reason for the player. Structural
+  only: load and health play no part.
 - **Traffic** is an input to step(), not part of the topology: each tick
   takes the load offered per entry node. Clients (constant or piecewise-
   linear rate, read/write/static mix in percent) produce it via
   clientTraffic(clients, t).
 - **Scenarios** (`packages/content/scenarios/*.json`): nodes name a
   component from `packages/content`; a node may override its component's
-  numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`)
+  numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`;
+  also `readServiceTimeMs`, `writeServiceTimeMs`)
   until a real component exists, and every override needs a `source` or
   `reason`. A node may set its own `hitRate` the same way
   (`{"value": 0.9, "reason": "..."}`). Edges take `filter`, `mode` and `weight`; `events` mark nodes

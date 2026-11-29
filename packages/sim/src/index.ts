@@ -26,6 +26,13 @@ export {
   type QueueResult,
 } from "./queue";
 export { reportHeader, reportRow } from "./report";
+export {
+  checkRequirements,
+  writePathStores,
+  type Requirement,
+  type ServiceRequirements,
+  type UnmetRequirement,
+} from "./requirements";
 export { callShares, carries, routeServed, weightOf } from "./routing";
 export {
   parseScenario,
@@ -41,6 +48,7 @@ export {
   type RngDraw,
   type RngState,
 } from "./rng";
+export { mixServiceTimeMs, serviceTimeFor } from "./service";
 export { TopologyError, topologicalOrder, validateTopology } from "./topology";
 export { TrafficError, validateTraffic } from "./traffic";
 export * from "./types";

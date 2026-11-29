@@ -45,8 +45,24 @@ export interface ComponentSpec {
   /**
    * S: mean time one server takes per request, in ms. Throughput is derived
    * from it, μ = concurrencyPerInstance × 1000 / S, so the two never disagree.
+   * The time for every request type without its own (readServiceTimeMs,
+   * writeServiceTimeMs), and an idle node's response time before the first
+   * tick.
    */
   readonly serviceTimeMs: number;
+  /**
+   * S for reads, ms, in place of serviceTimeMs (a database answers a read
+   * faster than it commits a write). A node's S is then the mean over the
+   * request mix at it (see mixServiceTimeMs). Absent: serviceTimeMs.
+   */
+  readonly readServiceTimeMs?: number;
+  /** S for writes, ms, in place of serviceTimeMs. Absent: serviceTimeMs. */
+  readonly writeServiceTimeMs?: number;
+  /**
+   * What the component offers as a data store, for requirement checks
+   * (checkRequirements). Absent: it stores no data (a server, a balancer).
+   */
+  readonly capabilities?: Capabilities;
   /** Cost of running one instance for an hour. */
   readonly costPerInstanceHour: number;
   /**
@@ -91,6 +107,24 @@ export interface ComponentSpec {
    * (the default) the node is a sync caller itself (read-through).
    */
   readonly aside?: boolean;
+}
+
+/** How up to date a store's reads are with its writes. */
+export type Consistency = "strong" | "eventual";
+
+export const CONSISTENCIES: readonly Consistency[] = Object.freeze([
+  "strong",
+  "eventual",
+]);
+
+/** What a data store can do, for requirement checks. From @uptown/content. */
+export interface Capabilities {
+  /** All-or-nothing groups of writes (BEGIN … COMMIT, with rollback). */
+  readonly supportsTransactions: boolean;
+  /** Queries across several tables at once. */
+  readonly supportsJoins: boolean;
+  /** "strong": a read sees every write committed before it. "eventual": it may not yet. */
+  readonly consistency: Consistency;
 }
 
 /** A placed component in the data center: a spec and how many instances run it. */

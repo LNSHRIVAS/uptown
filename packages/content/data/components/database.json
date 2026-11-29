@@ -1,0 +1,44 @@
+{
+  "id": "database",
+  "name": "Database (PostgreSQL)",
+  "serviceTimeMs": {
+    "value": 10.2,
+    "source": "A request type without its own time (a static request, which a database does not serve) is costed as a read: the same value and source as readServiceTimeMs. Also an idle database's response time before the first tick."
+  },
+  "readServiceTimeMs": {
+    "value": 10.2,
+    "source": "One read = one pgbench select-only transaction (a SELECT by primary key). Amazon RDS for PostgreSQL db.m5.large (2 vCPUs, 8 GB, io1 3,000 IOPS), pgbench scale 1000, 100 clients, <builtin: select only>: \"tps = 1969.344251\", \"latency average = 50.778 ms\" (AWS Database Blog, \"Performance impact of idle PostgreSQL connections\", 2021, https://aws.amazon.com/blogs/database/performance-impact-of-idle-postgresql-connections/). The 2 vCPUs are the limit: the PostgreSQL wiki's rule of thumb puts peak throughput near ((core_count * 2) + effective_spindle_count) active connections, a handful here (https://wiki.postgresql.org/wiki/Number_Of_Database_Connections), so the 20-connection pool (concurrencyPerInstance) already runs at the measured rate. By Little's law S = 20 × 1000 / 1,969 ≈ 10.2 ms, so the derived capacity is the measured 1,969 reads/s. Assumption: throughput is flat between 20 and 100 clients."
+  },
+  "writeServiceTimeMs": {
+    "value": 16.0,
+    "source": "One write = one pgbench TPC-B transaction (BEGIN; three UPDATEs, a SELECT and an INSERT; END), a small OLTP write like a bank transfer. Same instance and run settings as readServiceTimeMs, <builtin: TPC-B (sort of)>: \"tps = 1249.096708\", \"latency average = 80.058 ms\" (AWS Database Blog, \"Performance impact of idle PostgreSQL connections\", 2021, https://aws.amazon.com/blogs/database/performance-impact-of-idle-postgresql-connections/). By Little's law over the 20-connection pool, S = 20 × 1000 / 1,249 ≈ 16.0 ms, so the derived capacity is the measured 1,249 writes/s: a write costs ~1.6 reads."
+  },
+  "concurrencyPerInstance": {
+    "value": 20,
+    "source": "A connection pool, not threads: the app reaches Postgres through PgBouncer, whose default_pool_size is \"The maximum number of server connections to allow per user/database pair.\" \"Default: 20\" (PgBouncer docs, Configuration, https://www.pgbouncer.org/config.html). So at most 20 queries run at once, however many threads the app servers have. It stays under Postgres' own max_connections: \"The default is typically 100 connections\" (PostgreSQL docs, Connections and Authentication, https://www.postgresql.org/docs/current/runtime-config-connection.html)."
+  },
+  "costPerInstanceHour": {
+    "value": 0.178,
+    "source": "Amazon RDS for PostgreSQL db.m5.large on demand, Single-AZ, US East (N. Virginia): $130 per month for the instance (compute only), as listed by Bytebase's RDS price tracker (https://www.bytebase.com/dbcost/rds/instance/db.m5.large.md; AWS price list: https://aws.amazon.com/rds/postgresql/pricing/), ÷ 730 h ≈ $0.178/h. Storage and I/O are billed on top and not modeled."
+  },
+  "queueCapacity": {
+    "value": 80,
+    "source": "Clients waiting for a pool connection queue in PgBouncer, up to max_client_conn: \"Maximum number of client connections allowed.\" \"Default: 100\" (PgBouncer docs, Configuration, https://www.pgbouncer.org/config.html). Of those 100, 20 hold the pool's connections (concurrencyPerInstance), so 80 can wait; a client past the limit is refused at once."
+  },
+  "timeoutMs": {
+    "value": 120000,
+    "source": "PgBouncer query_wait_timeout: \"Maximum time queries are allowed to spend waiting for execution. If the query is not assigned to a server during that time, the client is disconnected.\" \"Default: 120.0\" seconds (PgBouncer docs, Configuration, https://www.pgbouncer.org/config.html). Postgres' own statement_timeout is off by default (\"A value of zero (the default) disables the timeout\", PostgreSQL docs, Client Connection Defaults, https://www.postgresql.org/docs/current/runtime-config-client.html), so the wait for a connection is the limit. In practice an app server's own 30 s timeout fires first."
+  },
+  "supportsTransactions": {
+    "value": true,
+    "source": "PostgreSQL docs, Tutorial, Transactions: a transaction \"bundles multiple steps into a single, all-or-nothing operation.\" https://www.postgresql.org/docs/current/tutorial-transactions.html"
+  },
+  "supportsJoins": {
+    "value": true,
+    "source": "PostgreSQL docs, Tutorial, Joins Between Tables: \"Queries that access multiple tables (or multiple instances of the same table) at one time are called join queries.\" https://www.postgresql.org/docs/current/tutorial-join.html"
+  },
+  "consistency": {
+    "value": "strong",
+    "source": "One primary serves every read and write. Under Postgres' default isolation level, Read Committed, a SELECT \"sees only data committed before the query began\" (PostgreSQL docs, Transaction Isolation, https://www.postgresql.org/docs/current/transaction-iso.html), so a read sees every write committed before it. Asynchronous read replicas would be eventual; they are not modeled."
+  }
+}
