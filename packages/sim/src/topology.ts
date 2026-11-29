@@ -14,9 +14,9 @@ function isNonNegativeFinite(x: number): boolean {
 }
 
 /**
- * Checks that a topology is well formed: unique node ids, edges and ingress
- * that point at real nodes, sane component numbers and rates. Cycles are
- * checked by topologicalOrder.
+ * Checks that a topology is well formed: unique node ids, edges that point
+ * at real nodes, sane component numbers. Cycles are checked by
+ * topologicalOrder.
  */
 export function validateTopology(topology: Topology): void {
   const ids = new Set<string>();
@@ -74,19 +74,6 @@ export function validateTopology(topology: Topology): void {
       throw new TopologyError(
         `Edge ${edge.from} → ${edge.to} has unknown filter "${String(edge.filter)}"; expected one of ${EDGE_FILTERS.join(", ")}`,
       );
-    }
-  }
-
-  for (const ingress of topology.ingress) {
-    if (!ids.has(ingress.to)) {
-      throw new TopologyError(`Ingress refers to unknown node "${ingress.to}"`);
-    }
-    for (const [type, rate] of Object.entries(ingress.rates)) {
-      if (!isNonNegativeFinite(rate)) {
-        throw new TopologyError(
-          `Ingress to "${ingress.to}" has an invalid ${type} rate ${rate}; rates must be finite and ≥ 0 req/s`,
-        );
-      }
     }
   }
 }

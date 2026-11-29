@@ -4,6 +4,7 @@
 
 import { simDefaults } from "@uptown/content";
 import { topologicalOrder, validateTopology } from "./topology";
+import { validateTraffic } from "./traffic";
 import {
   REQUEST_TYPES,
   type Edge,
@@ -16,6 +17,7 @@ import {
   type Snapshot,
   type StepResult,
   type Topology,
+  type Traffic,
   type TrafficMix,
 } from "./types";
 import { createRng } from "./rng";
@@ -50,10 +52,15 @@ export function createSim(topology: Topology, config: SimConfigInput): Sim {
   });
 }
 
-/** Advances the simulation by one fixed tick. Does not modify its input. */
-export function step(sim: Sim): StepResult {
+/**
+ * Advances the simulation by one fixed tick under the given traffic (the
+ * load offered from outside during this tick). Does not modify its inputs.
+ * Throws TrafficError if the traffic names an unknown node or a bad rate.
+ */
+export function step(sim: Sim, traffic: Traffic): StepResult {
   const { topology, config, order } = sim;
   const tick = sim.tick + 1;
+  validateTraffic(topology, traffic);
 
   const nodesById = new Map(topology.nodes.map((n) => [n.id, n]));
   const outgoing = new Map<string, Edge[]>(
@@ -65,7 +72,7 @@ export function step(sim: Sim): StepResult {
     topology.nodes.map((n) => [n.id, emptyMix()]),
   );
   let offeredRate = 0;
-  for (const ingress of topology.ingress) {
+  for (const ingress of traffic) {
     const mix = arrivals.get(ingress.to);
     for (const type of REQUEST_TYPES) {
       const rate = ingress.rates[type] ?? 0;
@@ -137,15 +144,24 @@ export function step(sim: Sim): StepResult {
   return Object.freeze({ sim: next, snapshot });
 }
 
-/** Runs `ticks` steps and collects every snapshot. Handy for tests and the scenario CLI. */
+/**
+ * Runs `ticks` steps and collects every snapshot. Handy for tests and the
+ * scenario CLI. `traffic` is either the same load every tick, or a function
+ * of the simulated time at the start of each tick, in seconds.
+ */
 export function run(
   sim: Sim,
   ticks: number,
+  traffic: Traffic | ((timeSeconds: number) => Traffic),
 ): { sim: Sim; snapshots: Snapshot[] } {
   const snapshots: Snapshot[] = [];
   let current = sim;
   for (let i = 0; i < ticks; i++) {
-    const result = step(current);
+    const load =
+      typeof traffic === "function"
+        ? traffic(current.tick / current.config.ticksPerSecond)
+        : traffic;
+    const result = step(current, load);
     snapshots.push(result.snapshot);
     current = result.sim;
   }

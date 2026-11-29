@@ -73,11 +73,17 @@ export interface Ingress {
   readonly rates: Partial<TrafficMix>;
 }
 
-/** The data center's wiring and the load offered to it. */
+/**
+ * The load offered to the data center during one tick. It is an input to
+ * step(), not part of the topology: the scenario runner (and later the town)
+ * provides it every tick, so load can change while the wiring stays put.
+ */
+export type Traffic = readonly Ingress[];
+
+/** The data center's wiring. */
 export interface Topology {
   readonly nodes: readonly NodeInstance[];
   readonly edges: readonly Edge[];
-  readonly ingress: readonly Ingress[];
 }
 
 /** How the simulation runs. */
