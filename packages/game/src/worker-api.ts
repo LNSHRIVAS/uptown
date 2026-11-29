@@ -216,6 +216,7 @@ export interface LevelInfo {
   readonly p99GoalMs: number;
   /** Town clock labels: when the shop opens, the rush starts and the level is judged. */
   readonly opensAt: string;
+  readonly closesAt: string;
   readonly rushFrom: string;
   readonly until: string;
 }

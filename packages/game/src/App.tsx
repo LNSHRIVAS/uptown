@@ -11,6 +11,7 @@ import { TotalsReadout } from "./ui/TotalsReadout";
 import { useUi } from "./store";
 import { BuildButton, BuildUi } from "./ui/builder/BuildUi";
 import { closeBuild, useBuild } from "./ui/builder/buildStore";
+import { LessonBook, LessonBookButton, LevelUi } from "./ui/level/LevelUi";
 
 // The scene always fills the window: the town by default, the data center
 // once the player clicks its building (the camera zooms in, the roof lifts
@@ -45,7 +46,9 @@ export function App() {
         <p className="tagline">Keep your town up.</p>
       </header>
       <Hud />
+      <LessonBookButton />
       <Hint />
+      <LevelUi />
       {view === "datacenter" && !building && <EngineerPanel />}
       {view === "datacenter" && <BuildUi />}
       {view === "datacenter" && !building && (
@@ -85,6 +88,7 @@ export function App() {
         <NodeList />
         <QualityPicker />
       </aside>
+      <LessonBook />
     </div>
   );
 }

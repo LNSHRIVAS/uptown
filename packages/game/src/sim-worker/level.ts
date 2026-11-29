@@ -93,6 +93,7 @@ export function levelInfo(id: string): LevelInfo {
     budgetPerMonth: level.budgetPerMonth.value,
     p99GoalMs: goal.p99GoalMs.value,
     opensAt: clockLabel(day.startMinute),
+    closesAt: clockLabel(day.endMinute),
     rushFrom: level.win.rushFrom,
     until: level.win.until,
   };
