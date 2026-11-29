@@ -38,6 +38,8 @@ export interface ScenarioEvent {
 /** The component numbers a scenario node may override (see parseScenario). */
 const OVERRIDABLE = [
   "serviceTimeMs",
+  "readServiceTimeMs",
+  "writeServiceTimeMs",
   "concurrencyPerInstance",
   "costPerInstanceHour",
   "queueCapacity",

@@ -1,6 +1,7 @@
 // Topology checks and ordering. Pure functions over plain data.
 
 import {
+  CONSISTENCIES,
   EDGE_MODES,
   REQUEST_TYPES,
   type EdgeFilter,
@@ -67,6 +68,22 @@ export function validateTopology(topology: Topology): void {
     if (!Number.isFinite(spec.serviceTimeMs) || spec.serviceTimeMs <= 0) {
       throw new TopologyError(
         `Spec "${spec.id}" (node "${node.id}") must have a positive, finite serviceTimeMs, got ${spec.serviceTimeMs}`,
+      );
+    }
+    for (const field of ["readServiceTimeMs", "writeServiceTimeMs"] as const) {
+      const value = spec[field];
+      if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
+        throw new TopologyError(
+          `Spec "${spec.id}" (node "${node.id}") must have a positive, finite ${field}, got ${value}`,
+        );
+      }
+    }
+    if (
+      spec.capabilities !== undefined &&
+      !CONSISTENCIES.includes(spec.capabilities.consistency)
+    ) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") has unknown consistency "${spec.capabilities.consistency}"; expected one of ${CONSISTENCIES.join(", ")}`,
       );
     }
     if (!isNonNegativeFinite(spec.costPerInstanceHour)) {

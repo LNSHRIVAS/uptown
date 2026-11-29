@@ -1,4 +1,5 @@
 import cacheJson from "../data/components/cache.json";
+import databaseJson from "../data/components/database.json";
 import loadBalancerJson from "../data/components/load-balancer.json";
 import serverJson from "../data/components/server.json";
 import simJson from "../data/sim.json";
@@ -53,6 +54,12 @@ export interface ComponentDefaults {
    * stored: the sim derives it as concurrency × 1000 / S.
    */
   readonly concurrencyPerInstance: Sourced<number>;
+  /**
+   * S for reads and for writes, ms, in place of serviceTimeMs (a database
+   * answers a read faster than it commits a write). Absent: serviceTimeMs.
+   */
+  readonly readServiceTimeMs?: Sourced<number>;
+  readonly writeServiceTimeMs?: Sourced<number>;
   /** Cost of running one instance for an hour, in US dollars. */
   readonly costPerInstanceHour: Sourced<number>;
   /** Requests that can wait in the queue before new ones are dropped. */
@@ -79,6 +86,15 @@ export interface ComponentDefaults {
    * a write), so they hold none of its slots. Absent means false.
    */
   readonly aside?: Sourced<boolean>;
+  /**
+   * What the component offers as a data store, for requirement checks: all
+   * three or none. Absent means it stores no data (a server, a balancer).
+   * consistency is "strong" (a read sees every write committed before it)
+   * or "eventual".
+   */
+  readonly supportsTransactions?: Sourced<boolean>;
+  readonly supportsJoins?: Sourced<boolean>;
+  readonly consistency?: Sourced<string>;
 }
 
 /** Defaults for every component kind, keyed by component id. */
@@ -86,8 +102,10 @@ export const componentDefaults: {
   readonly server: ComponentDefaults;
   readonly "load-balancer": ComponentDefaults;
   readonly cache: ComponentDefaults;
+  readonly database: ComponentDefaults;
 } = {
   server: serverJson,
   "load-balancer": loadBalancerJson,
   cache: cacheJson,
+  database: databaseJson,
 };

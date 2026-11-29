@@ -34,5 +34,17 @@
   "aside": {
     "value": true,
     "source": "Cache-aside (lazy loading): the application, not the cache, reads the database on a miss and writes it on an update. AWS ElastiCache docs, Caching strategies, Lazy loading: \"Whenever your application requests data, it first makes the request to the ElastiCache cache. If the data exists in the cache and is current, ElastiCache returns the data to your application. If the data doesn't exist in the cache or has expired, your application requests the data from your data store.\" (https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Strategies.html). Rails' cache store works this way: Rails.cache.fetch runs the block (the database query) in the app on a miss and then writes the result (Rails guides, Caching with Rails, Low-Level Caching, https://guides.rubyonrails.org/caching_with_rails.html#low-level-caching)."
+  },
+  "supportsTransactions": {
+    "value": false,
+    "source": "Redis MULTI/EXEC is not all-or-nothing: \"Redis does not support rollbacks of transactions\", and \"even when a command fails, all the other commands in the queue are processed.\" (redis.io, Transactions, https://redis.io/docs/latest/develop/using-commands/transactions/)"
+  },
+  "supportsJoins": {
+    "value": false,
+    "source": "Redis is a key-value store: every command reads or writes values by key, with no query language across tables (redis.io, Keys and values, https://redis.io/docs/latest/develop/use/keyspace/)."
+  },
+  "consistency": {
+    "value": "eventual",
+    "source": "A cache-aside entry is only refreshed on a miss, so it can trail the database: \"If data is written to the cache only when there is a cache miss, data in the cache can become stale\" (AWS ElastiCache docs, Caching strategies, Lazy loading, https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Strategies.html). Redis replication itself is asynchronous: \"nodes do not wait for other nodes' acknowledgment of writes\" (redis.io, Redis cluster specification, https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)."
   }
 }

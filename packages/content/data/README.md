@@ -7,8 +7,13 @@ Every numeric default is stored as `{ "value": <number>, "source": "<URL or shor
 
 - `sim.json`: engine defaults (tick rate, hours per billing month).
 - `components/<id>.json`: one component kind's defaults (`ComponentDefaults` in
-  `src/index.ts`): `server` (app server), `load-balancer` and `cache`
-  (Redis). A setting the player may choose within a range (a cache's
+  `src/index.ts`): `server` (app server), `load-balancer`, `cache`
+  (Redis) and `database` (PostgreSQL primary behind PgBouncer). A
+  component whose reads and writes cost differently sets
+  `readServiceTimeMs` and `writeServiceTimeMs` beside `serviceTimeMs`. A
+  data store states its capabilities for requirement checks:
+  `supportsTransactions`, `supportsJoins` (true or false) and
+  `consistency` (`"strong"` or `"eventual"`). A setting the player may choose within a range (a cache's
   `hitRate`) adds `min` and `max` beside its `value` and `source`.
 
 Example scenarios for the headless runner live in `../scenarios/`

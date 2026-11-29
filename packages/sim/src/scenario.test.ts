@@ -125,6 +125,30 @@ describe("parseScenario", () => {
     );
   });
 
+  it("builds a database node with its read and write service times, which a node may override", () => {
+    const scenario = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "app", component: "database" },
+        {
+          id: "db2",
+          component: "database",
+          overrides: {
+            writeServiceTimeMs: { value: 40, reason: "a heavier write" },
+          },
+        },
+      ],
+    });
+    // The client sends to "app"; here that node is a database.
+    const [db, db2] = scenario.topology.nodes;
+    expect(db?.spec.id).toBe("database");
+    expect(db?.spec.writeServiceTimeMs).toBeGreaterThan(
+      db!.spec.readServiceTimeMs!,
+    );
+    expect(db2?.spec.writeServiceTimeMs).toBe(40);
+    expect(db2?.spec.readServiceTimeMs).toBe(db?.spec.readServiceTimeMs);
+  });
+
   it("reads events in time order and checks the nodes they name", () => {
     const scenario = parseScenario({
       ...ok,

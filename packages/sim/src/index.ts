@@ -41,6 +41,7 @@ export {
   type RngDraw,
   type RngState,
 } from "./rng";
+export { mixServiceTimeMs, serviceTimeFor } from "./service";
 export { TopologyError, topologicalOrder, validateTopology } from "./topology";
 export { TrafficError, validateTraffic } from "./traffic";
 export * from "./types";
