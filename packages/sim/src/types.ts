@@ -81,6 +81,16 @@ export interface ComponentSpec {
    * reaches it.
    */
   readonly failOpen?: boolean;
+  /**
+   * Cache-aside: the caller, not this node, makes the calls behind it. The
+   * node's own work ends with its lookup, so what it forwards (misses,
+   * writes) holds none of its slots and is not subject to its timeout. The
+   * wait on those forwards goes into the response time its callers see
+   * (R), so their threads are held and their timeouts apply. The topology
+   * stays caller → cache → database, so the town can draw it. Without it
+   * (the default) the node is a sync caller itself (read-through).
+   */
+  readonly aside?: boolean;
 }
 
 /** A placed component in the data center: a spec and how many instances run it. */
@@ -240,7 +250,8 @@ export interface NodeMetrics {
   /**
    * R: mean time a sync call to this node holds its caller, ms: the share of
    * calls not dropped (drops fail fast) × (S_eff + mean wait, capped at the
-   * timeout).
+   * timeout). For a cache-aside node it adds the wait on what it forwards,
+   * which the caller spends (ComponentSpec.aside).
    */
   readonly responseMs: number;
   /**

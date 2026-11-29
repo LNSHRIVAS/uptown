@@ -206,8 +206,20 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
         isSync(edge) ? sum + shares[i]! * (sim.responseMs[edge.to] ?? 0) : sum,
       0,
     );
-    const downstreamMs =
-      isDown(node) && !bypassed ? 0 : Math.min(node.spec.timeoutMs, syncCallMs);
+    // Cache-aside (spec.aside): the node's own work ends with the lookup.
+    // What it forwards (misses, writes) is really the caller's own call to
+    // what is behind it, so it holds none of this node's slots and is not
+    // subject to its timeout; the wait goes into the R its callers see, and
+    // their threads and timeouts carry it. Otherwise the node is a sync
+    // caller itself: its slots are held for D, up to its own timeout.
+    const aside = node.spec.aside === true;
+    const callMs = aside
+      ? syncCallMs
+      : Math.min(node.spec.timeoutMs, syncCallMs);
+    // D: how long this node's own slots wait on sync calls.
+    const downstreamMs = isDown(node) || aside ? 0 : callMs;
+    // The wait on its forwards that an aside node passes on to its callers.
+    const forwardedWaitMs = aside && !isDown(node) ? callMs : 0;
 
     const result = withUnroutableFailed(
       bypassed
@@ -216,7 +228,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
             { live: arrival, abandoned: abandonedArrival },
             { live: queued, abandoned: queuedAbandoned },
             edges,
-            downstreamMs,
+            callMs,
             dtSeconds,
           )
         : isDown(node)
@@ -231,6 +243,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
               { live: arrival, abandoned: abandonedArrival },
               { live: queued, abandoned: queuedAbandoned },
               downstreamMs,
+              forwardedWaitMs,
               dtSeconds,
             ),
       unroutable,
@@ -269,8 +282,8 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     });
     // The node's own part of the latency: its p50/p99 include the time spent
     // in sync calls, which the downstream nodes on the path add themselves.
-    const p50Ms = result.metrics.p50Ms - downstreamMs;
-    const p99Ms = result.metrics.p99Ms - downstreamMs;
+    const p50Ms = result.metrics.p50Ms - result.metrics.downstreamMs;
+    const p99Ms = result.metrics.p99Ms - result.metrics.downstreamMs;
     const pathP50 = (t: RequestType) => meanP50(paths[t]) + p50Ms;
     const pathP99 = (t: RequestType) => paths[t].p99Max + p99Ms;
     for (const [to, rates] of forwarded) {
@@ -583,6 +596,7 @@ function serveNode(
   arrival: Flows,
   queued: Flows,
   downstreamMs: number,
+  forwardedWaitMs: number,
   dtSeconds: number,
 ): {
   metrics: Omit<NodeMetrics, "downstreamErrorRate" | "completedRate">;
@@ -626,12 +640,16 @@ function serveNode(
 
   // What a sync call here costs its caller. Drops are rejected at once (a
   // simplification: CLAUDE.md); the rest hold the caller for S_eff plus the
-  // mean wait, which the timeout caps.
+  // mean wait, which the timeout caps. A cache-aside node adds the wait on
+  // what it forwards (forwardedWaitMs), which its caller really spends on
+  // its own call behind it; this node's timeout does not cap that.
   const dropShare =
     arrivalRate > 0 ? Math.min(1, q.droppedRate / arrivalRate) : 0;
   const responseMs =
     (1 - dropShare) *
-    (q.effectiveServiceMs + Math.min(q.waitMs, spec.timeoutMs));
+    (q.effectiveServiceMs +
+      Math.min(q.waitMs, spec.timeoutMs) +
+      forwardedWaitMs);
 
   return {
     served: mapMix((t) => q.servedRate * liveShare(t)),

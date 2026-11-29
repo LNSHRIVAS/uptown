@@ -29,6 +29,7 @@ const cache: ComponentSpec = {
   timeoutMs: 1_000,
   hitRate: 0.8,
   failOpen: true,
+  aside: true,
 };
 const db: ComponentSpec = {
   id: "db",
@@ -207,10 +208,9 @@ describe("a cache in the engine", () => {
       into("cache", 150),
       600,
     );
-    // Its thread is held for its own 10 ms plus the misses' database call.
-    const held = 10 + 0.2 * metrics(ok, "db").responseMs;
-    expect(metrics(ok, "cache").effectiveServiceMs).toBeCloseTo(held, 6);
-    expect(metrics(ok, "cache").utilization).toBeCloseTo((50 * held) / 1000, 6);
+    // Cache-aside: its slot is held for its own 10 ms lookup only.
+    expect(metrics(ok, "cache").effectiveServiceMs).toBe(10);
+    expect(metrics(ok, "cache").utilization).toBeCloseTo((50 * 10) / 1000, 6);
     expect(metrics(over, "cache").utilization).toBeGreaterThan(0.99);
     // Its wait runs up to the 1 s timeout, where requests start failing.
     expect(metrics(over, "cache").p99Ms).toBeGreaterThan(tiny.timeoutMs);
@@ -231,11 +231,12 @@ describe("a cache in the engine", () => {
       dbDirect.responseMs,
       6,
     );
-    // D = R_cache = S_cache + misses × R_db.
+    // D = R_cache = S_cache + misses × R_db; the cache's own slots wait on nothing.
     const c = metrics(cached, "cache");
-    expect(c.downstreamMs).toBeCloseTo(
-      0.2 * metrics(cached, "db").responseMs,
-      6,
+    expect(c.downstreamMs).toBe(0);
+    expect(c.responseMs).toBeCloseTo(
+      0.5 + 0.2 * metrics(cached, "db").responseMs,
+      3,
     );
     expect(metrics(cached, "app").downstreamMs).toBeCloseTo(c.responseMs, 6);
     expect(metrics(cached, "app").downstreamMs).toBeLessThan(
@@ -262,6 +263,77 @@ describe("a cache in the engine", () => {
         }),
       ).toThrow(/hitRate/);
     }
+  });
+});
+
+describe("cache-aside: the caller waits on the database, not the cache", () => {
+  // The review's probe: plenty of app threads, a cache, and a database that
+  // is slow and nearly saturated by the misses and writes (6.4 of 6.7 req/s).
+  const slowDb: ComponentSpec = {
+    ...db,
+    serviceTimeMs: 300,
+    concurrencyPerInstance: 2,
+  };
+  const probe = (aside: boolean): Topology => ({
+    nodes: [
+      node("app", app, { instances: 20 }),
+      node("cache", { ...cache, aside, hitRate: 0.93 }),
+      node("db", slowDb),
+    ],
+    edges: [
+      { from: "app", to: "cache" },
+      { from: "cache", to: "db" },
+    ],
+  });
+  const traffic = into("app", 20, 5);
+  const aside = settled(probe(true), traffic, 3_000);
+  const through = settled(probe(false), traffic, 3_000);
+
+  it("the cache's utilization reflects only its own lookups", () => {
+    const c = metrics(aside, "cache");
+    expect(c.utilization).toBeCloseTo(
+      (25 * cache.serviceTimeMs) / 1000 / 50,
+      9,
+    );
+    expect(c.effectiveServiceMs).toBe(cache.serviceTimeMs);
+    expect(c.downstreamMs).toBe(0);
+    expect(c.inCall).toBe(0);
+    // Read-through, by contrast, holds the cache's slots for the db call.
+    expect(metrics(through, "cache").utilization).toBeGreaterThan(
+      100 * c.utilization,
+    );
+  });
+
+  it("the app's thread is held for the database's wait on misses and writes", () => {
+    const a = metrics(aside, "app");
+    const c = metrics(aside, "cache");
+    const d = metrics(aside, "db");
+    const missShare = (20 * 0.07 + 5) / 25;
+    expect(d.arrivalRate).toBeCloseTo(25 * missShare, 4);
+    expect(d.responseMs).toBeGreaterThan(1_000);
+    expect(c.responseMs).toBeCloseTo(
+      cache.serviceTimeMs + missShare * d.responseMs,
+      1,
+    );
+    expect(a.downstreamMs).toBeCloseTo(c.responseMs, 1); // one-tick lag
+    expect(a.inCall).toBeCloseTo((a.servedRate * a.downstreamMs) / 1000, 6);
+    expect(a.inCall).toBeGreaterThan(
+      (25 * missShare * d.responseMs) / 1000 - 0.5,
+    );
+  });
+
+  it("a database slower than the cache's 1 s timeout does not fail requests at the cache", () => {
+    expect(metrics(aside, "db").responseMs).toBeGreaterThan(cache.timeoutMs);
+    expect(metrics(aside, "cache").errorRate).toBeLessThan(1e-9);
+    expect(metrics(aside, "cache").wastedRate).toBeLessThan(1e-9);
+    // The few errors left are the busy database's own queue timeouts.
+    expect(aside.totals.errorRate).toBeCloseTo(
+      metrics(aside, "db").errorRate,
+      9,
+    );
+    expect(aside.totals.throughput).toBeCloseTo(25, 1);
+    // Read-through, by contrast, the cache's own slots wait on the database.
+    expect(metrics(through, "cache").downstreamMs).toBeGreaterThan(500);
   });
 });
 
