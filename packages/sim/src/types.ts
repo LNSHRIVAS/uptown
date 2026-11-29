@@ -64,6 +64,23 @@ export interface ComponentSpec {
    * health, and requests sent to a down target fail there.
    */
   readonly healthChecks?: boolean;
+  /**
+   * Default hit rate h for nodes of this kind, 0–1: the share of the reads
+   * a node serves that it answers itself (cache hits), so they complete
+   * there; the misses (1 − h) and every other type go on downstream. A node
+   * may set its own (NodeInstance.hitRate). Absent means 0: nothing is
+   * answered early, the node forwards everything it can.
+   */
+  readonly hitRate?: number;
+  /**
+   * Whether the node's callers bypass it when it is down (a cache: a
+   * cache-aside client treats a cache that does not answer as a miss). A
+   * down fail-open node does no work and fails nothing: everything that
+   * reaches it goes straight on along its edges, and its callers wait on
+   * those calls instead. Without it (the default) a down node fails what
+   * reaches it.
+   */
+  readonly failOpen?: boolean;
 }
 
 /** A placed component in the data center: a spec and how many instances run it. */
@@ -79,6 +96,12 @@ export interface NodeInstance {
    * so they still cost. A node with 0 instances is down too.
    */
   readonly down?: boolean;
+  /**
+   * This node's hit rate, 0–1, in place of its component's default
+   * (ComponentSpec.hitRate): the share of served reads it answers itself.
+   * A plain input for now; later it will follow from working set and TTL.
+   */
+  readonly hitRate?: number;
 }
 
 /**
@@ -172,6 +195,12 @@ export interface NodeMetrics {
   readonly arrivalRate: number;
   /** Rate of live requests that finished this node's own work in time and were handed downstream (or completed here), req/s. */
   readonly servedRate: number;
+  /**
+   * Rate of live requests whose path ended at this node, req/s: those it
+   * answered itself (cache hits) and those of types no edge accepts. The
+   * rest of servedRate went on downstream.
+   */
+  readonly completedRate: number;
   /**
    * Rate of live requests that failed at this node, req/s: dropped, timed
    * out in the queue, or timed out mid-call (the node gave up while its

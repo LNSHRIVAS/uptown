@@ -181,6 +181,12 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     );
     const queued = sim.queues[id] ?? emptyMix();
     const queuedAbandoned = sim.abandoned[id] ?? emptyMix();
+    // A down fail-open node (a cache) is bypassed: no work, no hits, its
+    // callers go straight on to what is behind it.
+    const bypassed = isDown(node) && node.spec.failOpen === true;
+    // Outcome routing: the share of each type the node answers itself (a
+    // cache's hits). Those complete here and call nothing downstream.
+    const hits = isDown(node) ? NO_HITS : answeredHere(node);
     // Of the requests at the node, the share that calls each edge. Sync
     // calls hold the thread for the downstream's response time as measured
     // on the previous tick (the one-tick lag, CLAUDE.md), up to the node's
@@ -193,37 +199,45 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
           (arrival[t] + abandonedArrival[t]) * dtSeconds,
       ),
       edges,
+      hits,
     );
     const syncCallMs = edges.reduce(
       (sum, edge, i) =>
         isSync(edge) ? sum + shares[i]! * (sim.responseMs[edge.to] ?? 0) : sum,
       0,
     );
-    const downstreamMs = isDown(node)
-      ? 0
-      : Math.min(node.spec.timeoutMs, syncCallMs);
+    const downstreamMs =
+      isDown(node) && !bypassed ? 0 : Math.min(node.spec.timeoutMs, syncCallMs);
 
     const result = withUnroutableFailed(
-      isDown(node)
-        ? serveDownNode(
+      bypassed
+        ? serveBypassed(
             node,
             { live: arrival, abandoned: abandonedArrival },
             { live: queued, abandoned: queuedAbandoned },
-            dtSeconds,
-          )
-        : serveNode(
-            node,
-            { live: arrival, abandoned: abandonedArrival },
-            { live: queued, abandoned: queuedAbandoned },
+            edges,
             downstreamMs,
             dtSeconds,
-          ),
+          )
+        : isDown(node)
+          ? serveDownNode(
+              node,
+              { live: arrival, abandoned: abandonedArrival },
+              { live: queued, abandoned: queuedAbandoned },
+              dtSeconds,
+            )
+          : serveNode(
+              node,
+              { live: arrival, abandoned: abandonedArrival },
+              { live: queued, abandoned: queuedAbandoned },
+              downstreamMs,
+              dtSeconds,
+            ),
       unroutable,
     );
     queues[id] = result.atNode.live;
     abandoned[id] = result.atNode.abandoned;
     responseMs[id] = result.responseMs;
-    served.set(id, { metrics: result.metrics, shares, edges });
     errorRate += result.metrics.errorRate;
     costPerHour += result.metrics.costPerHour;
 
@@ -232,8 +246,8 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     // made), and abandoned requests it served along every edge, as for any
     // request. Abandoned work that ends here just stops.
     const abandonedOut = [
-      routeServed(result.midCall, edges.filter(isSync)).forwarded,
-      routeServed(result.abandonedOnward, edges).forwarded,
+      routeServed(result.midCall, edges.filter(isSync), hits).forwarded,
+      routeServed(result.abandonedOnward, edges, hits).forwarded,
     ];
     for (const forwarded of abandonedOut) {
       for (const [to, rates] of forwarded) {
@@ -244,7 +258,15 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     }
 
     // Forward served traffic downstream; what no edge accepts is complete.
-    const { forwarded, completed } = routeServed(result.served, edges);
+    const { forwarded, completed } = routeServed(result.served, edges, hits);
+    served.set(id, {
+      metrics: Object.freeze({
+        ...result.metrics,
+        completedRate: sumMix(completed),
+      }),
+      shares,
+      edges,
+    });
     // The node's own part of the latency: its p50/p99 include the time spent
     // in sync calls, which the downstream nodes on the path add themselves.
     const p50Ms = result.metrics.p50Ms - downstreamMs;
@@ -323,6 +345,18 @@ interface Served {
   /** Share of the node's requests calling each edge (callShares). */
   readonly shares: readonly number[];
   readonly edges: readonly Edge[];
+}
+
+const NO_HITS: Partial<TrafficMix> = Object.freeze({});
+
+/**
+ * The share of each request type a node answers itself: its hit rate (its
+ * own, else its component's) for reads. Writes and static requests always
+ * go on downstream: a cache only answers reads.
+ */
+function answeredHere(node: NodeInstance): Partial<TrafficMix> {
+  const h = node.hitRate ?? node.spec.hitRate ?? 0;
+  return h === 0 ? NO_HITS : Object.freeze({ read: h });
 }
 
 function isSync(edge: Edge): boolean {
@@ -453,6 +487,63 @@ function serveDownNode(
 }
 
 /**
+ * A down fail-open node (a cache) is bypassed: its callers treat it as a
+ * miss and go straight to what is behind it. A flow simplification: the
+ * caller really makes that fallback call itself, but here the traffic
+ * passes through the node, which does no work, queues nothing and fails
+ * nothing. Everything that reaches it, and what it held when it went down,
+ * goes on along its edges this tick; a sync call to it holds the caller for
+ * the calls behind it (D), so R = D. Types none of its edges accept have
+ * nothing to fall back on and fail here. Its instances still bill.
+ */
+function serveBypassed(
+  node: NodeInstance,
+  arrival: Flows,
+  queued: Flows,
+  edges: readonly Edge[],
+  downstreamMs: number,
+  dtSeconds: number,
+): NodeResult {
+  const { spec, instances } = node;
+  const empty = Object.freeze(emptyMix());
+  const routable = (t: RequestType) => edges.some((e) => carries(e, t));
+  const passing = (key: keyof Flows) =>
+    mapMix((t) =>
+      routable(t) ? arrival[key][t] + queued[key][t] / dtSeconds : 0,
+    );
+  const live = passing("live");
+  const failed = REQUEST_TYPES.reduce(
+    (sum, t) =>
+      routable(t) ? sum : sum + arrival.live[t] + queued.live[t] / dtSeconds,
+    0,
+  );
+  return {
+    served: live,
+    midCall: emptyMix(),
+    abandonedOnward: passing("abandoned"),
+    atNode: { live: empty, abandoned: empty },
+    responseMs: downstreamMs,
+    metrics: Object.freeze({
+      nodeId: node.id,
+      down: true,
+      arrivalRate: sumMix(arrival.live) + sumMix(arrival.abandoned),
+      servedRate: sumMix(live),
+      errorRate: failed,
+      wastedRate: 0,
+      utilization: 0,
+      queueDepth: 0,
+      p50Ms: downstreamMs,
+      p99Ms: downstreamMs,
+      costPerHour: instances * spec.costPerInstanceHour,
+      downstreamMs,
+      effectiveServiceMs: downstreamMs,
+      responseMs: downstreamMs,
+      inCall: 0,
+    }),
+  };
+}
+
+/**
  * Fails, at the node, the live requests it served of types it has nowhere
  * to send (a health-checking node whose targets for them are all down).
  */
@@ -494,7 +585,7 @@ function serveNode(
   downstreamMs: number,
   dtSeconds: number,
 ): {
-  metrics: Omit<NodeMetrics, "downstreamErrorRate">;
+  metrics: Omit<NodeMetrics, "downstreamErrorRate" | "completedRate">;
   /** Live requests served in time, by type. */
   served: TrafficMix;
   /**
