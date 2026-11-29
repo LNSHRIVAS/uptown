@@ -1,0 +1,103 @@
+{
+  "name": "Festival photo uploads through a queue: the backlog absorbs the burst",
+  "description": "The same festival burst as uploads-sync.json, with an Amazon SQS queue between the app and the resizers. The app stores each upload, puts a resize job on the queue without waiting (an async edge) and answers the citizen at once. The 3 resizers pull jobs at their own pace, ~3.9 a second. During the minute of 20 uploads a second the backlog grows by ~16 messages a second to ~1,000, and the oldest waiting photo gets ~4½ minutes old; afterwards the resizers, ~97% busy all along, work it off at ~2.9 a second, and by ~480 s the queue is empty again. The browsing reads and the uploads themselves stay at ~200 ms and nothing fails: the slow part only grows the backlog. SQS bills $1.20 per million messages (send, receive, delete), about $3 a month at 1 upload a second.",
+  "seed": 1,
+  "durationSeconds": 600,
+  "nodes": [
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app",
+      "component": "server",
+      "instances": 3
+    },
+    {
+      "id": "photos",
+      "component": "queue"
+    },
+    {
+      "id": "resizer",
+      "component": "server",
+      "instances": 3,
+      "overrides": {
+        "serviceTimeMs": {
+          "value": 770,
+          "source": "Resizing one photo: libvips 8.4 on one thread took 0.77 s to load a 5,000 × 5,000 RGB image (25 megapixels, a large phone photo), crop it, shrink it by 10%, sharpen it and save it (libvips wiki, Speed and Memory Use, benchmark run 13 September 2016 on an E5-1650 @ 3.20GHz; https://github.com/libvips/libvips/wiki/Speed_and_Memory_Use). The page notes the test does a lot of file I/O and little processing, which flatters libvips: ImageMagick 6 took 0.75 s on all cores."
+        },
+        "concurrencyPerInstance": {
+          "value": 1,
+          "reason": "A resize is CPU-bound and the 0.77 s figure is one thread's: one job at a time per worker (one core each)."
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "lb",
+      "to": "app"
+    },
+    {
+      "from": "app",
+      "to": "photos",
+      "filter": "write",
+      "mode": "async"
+    },
+    {
+      "from": "photos",
+      "to": "resizer"
+    }
+  ],
+  "clients": [
+    {
+      "id": "browsing",
+      "to": "lb",
+      "rate": {
+        "kind": "constant",
+        "rps": 15
+      },
+      "mix": {
+        "read": 100
+      },
+      "source": "Browsing the festival pages: 15 reads per second all along, within the 3 app servers' derived capacity (3 × 15 = 45 req/s, components/server.json)."
+    },
+    {
+      "id": "uploads",
+      "to": "lb",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 1
+          },
+          {
+            "atSeconds": 30,
+            "rps": 1
+          },
+          {
+            "atSeconds": 35,
+            "rps": 20
+          },
+          {
+            "atSeconds": 95,
+            "rps": 20
+          },
+          {
+            "atSeconds": 100,
+            "rps": 1
+          },
+          {
+            "atSeconds": 600,
+            "rps": 1
+          }
+        ]
+      },
+      "mix": {
+        "write": 100
+      },
+      "source": "Photo uploads: 1 per second on an ordinary evening; when the festival's fireworks end at 30 s the townsfolk upload theirs, 20 per second for a minute, then back to 1. Each upload is a write the app stores (200 ms, components/server.json) and that needs a resized copy for the gallery."
+    }
+  ]
+}
