@@ -194,10 +194,14 @@ describe("player actions", () => {
     });
     const db = controller.frame().nodes.find((n) => n.id === "db")!;
     expect(db.canDropStale).toBe(false);
+    expect(app1.offline).toBe(false);
+    controller.act({ kind: "setInstances", node: "app2", instances: 0 });
+    const app2 = controller.frame().nodes.find((n) => n.id === "app2")!;
+    expect(app2).toMatchObject({ down: false, offline: true });
     expect(() =>
       controller.act({ kind: "setInstances", node: "app1", instances: -1 }),
     ).toThrow();
-    expect(controller.getActionLog()).toHaveLength(2);
+    expect(controller.getActionLog()).toHaveLength(3);
   });
 
   it("replaying the log gives exactly the snapshots of the live session", () => {
@@ -237,6 +241,29 @@ describe("scenarios", () => {
       durationSeconds: 30,
       nodeCount: 1,
     });
+  });
+
+  it("gives each scenario's wiring for the data center view", () => {
+    const { controller } = harness();
+    const { map } = controller
+      .listScenarios()
+      .find((s) => s.id === "cache-down")!;
+    expect(map.nodes.map((n) => n.kind)).toEqual([
+      "load-balancer",
+      "server",
+      "server",
+      "server",
+      "cache",
+      "database",
+    ]);
+    expect(map.entries).toEqual(["lb"]);
+    expect(map.edges).toContainEqual({
+      from: "lb",
+      to: "app1",
+      mode: "sync",
+      filter: null,
+    });
+    expect(map.nodes.every((n) => n.position === null)).toBe(true);
   });
 
   it("rejects unknown scenarios and speeds", () => {

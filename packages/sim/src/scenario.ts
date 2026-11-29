@@ -34,6 +34,21 @@ export interface Scenario {
   readonly clients: readonly Client[];
   /** Changes during the run (outages, recoveries), in time order. */
   readonly events: readonly ScenarioEvent[];
+  /**
+   * Where the data center view draws each node that has a "position", by
+   * node id. Presentation only: the simulation never reads it.
+   */
+  readonly positions: Readonly<Record<string, GridPosition>>;
+}
+
+/**
+ * A node's place on the data center floor, in grid cells: x grows to the
+ * right (downstream, as traffic flows), y grows towards the viewer (the
+ * next row). Fractions are allowed.
+ */
+export interface GridPosition {
+  readonly x: number;
+  readonly y: number;
 }
 
 /**
@@ -80,6 +95,8 @@ const components: Readonly<Record<string, ComponentDefaults>> =
  * "unindexed-scan": 0.8 }, "reason": "..." } }), and whether its tables
  * have their indexes ("indexed": true), and a server node whether it drops
  * stale requests ("dropStaleRequests": true, the player's rack-timeout).
+ * A node may say where the data center view draws it ("position":
+ * { "x": 0, "y": 1 }, grid cells), which the simulation ignores.
  * Edges may carry a routing "weight",
  * nodes a "down" flag, and "events" mark nodes down or up, or add or drop
  * their indexes, during the run. Throws ScenarioError (or the
@@ -132,6 +149,12 @@ export function parseScenario(json: unknown): Scenario {
         ? {}
         : { indexed: boolean(indexed, `nodes[${i}].indexed`) }),
     };
+  });
+  const positions: Record<string, GridPosition> = {};
+  array(root["nodes"], "nodes").forEach((raw, i) => {
+    const position = (raw as Record<string, unknown>)["position"];
+    if (position === undefined) return;
+    positions[nodes[i]!.id] = gridPosition(position, `nodes[${i}].position`);
   });
   const edges = array(root["edges"] ?? [], "edges").map((raw, i): Edge => {
     const e = record(raw, `edges[${i}]`);
@@ -222,7 +245,19 @@ export function parseScenario(json: unknown): Scenario {
     topology,
     clients,
     events,
+    positions,
   };
+}
+
+/** Reads a node's { "x": number, "y": number } grid position. */
+function gridPosition(raw: unknown, path: string): GridPosition {
+  const o = record(raw, path);
+  const x = number(o["x"], `${path}.x`);
+  const y = number(o["y"], `${path}.y`);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new ScenarioError(`${path} must have finite x and y, got ${x}, ${y}`);
+  }
+  return { x, y };
 }
 
 /**

@@ -73,6 +73,7 @@ export {
   scenarioTimeSeconds,
   ScenarioError,
   startScenario,
+  type GridPosition,
   type Scenario,
   type ScenarioEvent,
   type ScenarioRun,

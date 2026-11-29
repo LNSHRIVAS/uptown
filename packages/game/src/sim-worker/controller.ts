@@ -29,7 +29,7 @@ import {
   type Speed,
   type WorkerFrame,
 } from "../worker-api";
-import { applyAction, nodeState } from "./actions";
+import { applyAction, dataCenterMap, nodeState } from "./actions";
 
 /** Wall ms between wakes while playing: about one 60 fps frame. */
 export const WAKE_INTERVAL_MS = 1000 / 60;
@@ -67,6 +67,7 @@ export function createController(deps: ControllerDeps): Controller {
         description: scenario.description,
         durationSeconds: scenario.durationSeconds,
         nodeCount: scenario.topology.nodes.length,
+        map: dataCenterMap(scenario),
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));

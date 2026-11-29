@@ -6,20 +6,36 @@
   "nodes": [
     {
       "id": "lb",
-      "component": "load-balancer"
+      "component": "load-balancer",
+      "position": {
+        "x": 0,
+        "y": 0
+      }
     },
     {
       "id": "app",
       "component": "server",
+      "position": {
+        "x": 1,
+        "y": 0
+      },
       "instances": 3
     },
     {
       "id": "photos",
-      "component": "queue"
+      "component": "queue",
+      "position": {
+        "x": 2,
+        "y": 1
+      }
     },
     {
       "id": "resizer",
       "component": "server",
+      "position": {
+        "x": 3,
+        "y": 1
+      },
       "instances": 3,
       "overrides": {
         "serviceTimeMs": {
