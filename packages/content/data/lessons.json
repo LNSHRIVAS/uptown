@@ -1,0 +1,62 @@
+{
+  "queueing": {
+    "id": "queueing",
+    "concept": "Queueing: utilization and latency",
+    "title": "A busy server makes everyone wait",
+    "body": [
+      "A server with spare threads answers at once. As it nears 100% busy, requests start to queue, and the wait does not grow evenly: it shoots up near the top, because every small burst finds no thread free.",
+      "Past 100% the queue only grows, until requests wait longer than their timeout and fail. Adding a server spreads the load and brings every thread back below the knee."
+    ],
+    "source": "Mor Harchol-Balter, Performance Modeling and Design of Computer Systems: Queueing Theory in Action (Cambridge University Press, 2013), ch. 14 (M/M/k)."
+  },
+  "headroom": {
+    "id": "headroom",
+    "concept": "Capacity planning: size for the peak",
+    "title": "Plan for the lunch rush, not the morning",
+    "body": [
+      "Traffic follows the town's day, so a system that is calm at 8 am can melt at 12:30. Capacity has to cover the peak, with headroom, because latency rises sharply as servers near 100% busy.",
+      "You sized for the peak and stayed within the budget: that is capacity planning."
+    ],
+    "source": "Google, Site Reliability Engineering (O'Reilly, 2016), ch. 18, Software Engineering in SRE: Auxon, intent-based capacity planning, https://sre.google/sre-book/software-engineering-in-sre/"
+  },
+  "sync-calls": {
+    "id": "sync-calls",
+    "concept": "Synchronous calls hold threads",
+    "title": "A slow database ties up the app's threads",
+    "body": [
+      "While the app waits for the database, the thread waiting is busy doing nothing. A slow downstream makes every caller slower and fills their threads, so the trouble shows up upstream.",
+      "Make the slow part faster (an index, a cache in front) or give the callers more threads."
+    ],
+    "source": "Michael T. Nygard, Release It! (2nd ed., Pragmatic Bookshelf, 2018), ch. 4, Stability Antipatterns: Integration Points and Cascading Failures."
+  },
+  "bottleneck": {
+    "id": "bottleneck",
+    "concept": "The bottleneck sets the pace",
+    "title": "The slowest stage limits the whole system",
+    "body": [
+      "A request passes through every stage, so the system can never go faster than its busiest one. Adding app servers does not help when the database is the one at 100%.",
+      "Find the stage closest to 100% busy, and fix that one."
+    ],
+    "source": "Brendan Gregg, Systems Performance (2nd ed., Addison-Wesley, 2020), 2.5.9, The USE Method."
+  },
+  "transactions": {
+    "id": "transactions",
+    "concept": "ACID transactions",
+    "title": "An order is all or nothing",
+    "body": [
+      "Placing an order takes the payment, sets the loaves aside and records the order. A transaction makes the three one step: all of them happen, or none.",
+      "A cache keeps copies for speed and can drop them; it is not where orders live. Keep them in a database that supports transactions."
+    ],
+    "source": "PostgreSQL documentation, Tutorial, 3.4 Transactions, https://www.postgresql.org/docs/current/tutorial-transactions.html"
+  },
+  "right-sizing": {
+    "id": "right-sizing",
+    "concept": "Right-sizing",
+    "title": "Enough is enough",
+    "body": [
+      "Every server costs money all month, busy or not. Right-sizing is running what the peak needs with some headroom, and no more.",
+      "Look at how busy each piece is at the peak: one that never passes 30% is paid for and idle."
+    ],
+    "source": "AWS Well-Architected Framework, Cost Optimization Pillar, Select the correct resource type, size, and number, https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/select-the-correct-resource-type-size-and-number.html"
+  }
+}

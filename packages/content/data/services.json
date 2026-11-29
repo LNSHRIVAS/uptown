@@ -13,11 +13,49 @@
     "clients": [
       {
         "id": "bakery",
-        "rate": { "kind": "constant", "rps": 35 },
-        "mix": { "read": 85, "write": 15 },
+        "rate": {
+          "kind": "constant",
+          "rps": 35
+        },
+        "mix": {
+          "read": 85,
+          "write": 15
+        },
         "source": "The lunchtime rush of missing-index.json, held steady: 35 req/s. Mix: 85% reads (menus, orders, order history) and 15% writes (placing an order), a shop's site browsed more than it is bought from."
       }
-    ]
+    ],
+    "records": "the orders",
+    "day": {
+      "requestsPerVisit": {
+        "value": 12,
+        "source": "About 4 pages a visit (pages per session across sites mostly runs 2 to 5: Littledata, Google Analytics benchmarks, average pages per session, https://www.littledata.io/average/pages-per-session-(all-traffic)), each page the HTML the app renders plus about two JSON calls (the basket, the day's stock): about 12 requests to the app per visit. An estimate for a small shop's site."
+      },
+      "mix": {
+        "value": {
+          "read": 85,
+          "write": 15
+        },
+        "source": "As the bakery's clients: 85% reads (menus, orders, order history) and 15% writes (placing an order), a shop's site browsed more than it is bought from."
+      },
+      "visits": {
+        "morning": {
+          "value": 0.06,
+          "reason": "6% of residents visit in the morning: a quiet start."
+        },
+        "daytime": {
+          "value": 0.1,
+          "reason": "10% over the whole day, a thin background."
+        },
+        "lunch": {
+          "value": 0.3,
+          "reason": "30% at lunch, the day's rush: the town orders its lunch from Rosa. With 40,000 residents and 12 requests a visit that peaks at about 34 req/s at 12:30, the bakery's lunchtime rate (missing-index.json)."
+        },
+        "evening": {
+          "value": 0.12,
+          "reason": "12% in the evening, a smaller second bump."
+        }
+      }
+    }
   },
   "noticeboard": {
     "id": "noticeboard",
@@ -28,8 +66,13 @@
     "clients": [
       {
         "id": "readers",
-        "rate": { "kind": "constant", "rps": 10 },
-        "mix": { "read": 100 },
+        "rate": {
+          "kind": "constant",
+          "rps": 10
+        },
+        "mix": {
+          "read": 100
+        },
         "source": "The morning rush on the town noticeboard at its peak, 10 page views a second, each one HTML page the app renders (cdn-static-no-cdn.json's pages client)."
       }
     ]

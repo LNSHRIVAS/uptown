@@ -47,7 +47,8 @@
       "product": "Redis on Amazon ElastiCache",
       "strength": "Answers repeat reads in a blink",
       "weakness": "Can be stale; keeps nothing for good",
-      "bestFor": "Busy pages, in front of a database"
+      "bestFor": "Busy pages, in front of a database",
+      "aloneHint": "Can't store {records} on its own"
     },
     {
       "component": "cdn",
