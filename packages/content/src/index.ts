@@ -1,6 +1,7 @@
 import cacheJson from "../data/components/cache.json";
 import databaseJson from "../data/components/database.json";
 import loadBalancerJson from "../data/components/load-balancer.json";
+import queryProfilesJson from "../data/query-profiles.json";
 import serverJson from "../data/components/server.json";
 import simJson from "../data/sim.json";
 
@@ -55,11 +56,18 @@ export interface ComponentDefaults {
    */
   readonly concurrencyPerInstance: Sourced<number>;
   /**
-   * S for reads and for writes, ms, in place of serviceTimeMs (a database
-   * answers a read faster than it commits a write). Absent: serviceTimeMs.
+   * What one request of each type costs a data store, as queries per
+   * request by query profile id (query-profiles.json), e.g.
+   * { "read": { "pk-lookup": 1 } }. A type without an entry takes
+   * serviceTimeMs. Absent: every type takes serviceTimeMs.
    */
-  readonly readServiceTimeMs?: Sourced<number>;
-  readonly writeServiceTimeMs?: Sourced<number>;
+  readonly queries?: Sourced<QueryCounts>;
+  /**
+   * Admission limit: the most requests inside the component at once (a
+   * database's connection pool). The servers are then min(concurrency,
+   * poolSize) per instance. Absent: no limit beyond concurrency.
+   */
+  readonly poolSize?: Sourced<number>;
   /** Cost of running one instance for an hour, in US dollars. */
   readonly costPerInstanceHour: Sourced<number>;
   /** Requests that can wait in the queue before new ones are dropped. */
@@ -96,6 +104,33 @@ export interface ComponentDefaults {
   readonly supportsJoins?: Sourced<boolean>;
   readonly consistency?: Sourced<string>;
 }
+
+/** Queries per request by query profile id, for each request type that has them. */
+export type QueryCounts = Partial<
+  Record<"read" | "write" | "static", Readonly<Record<string, number>>>
+>;
+
+/**
+ * One kind of database query and what it costs (query-profiles.json): the
+ * time one query holds one of the database's parallel servers (a vCPU).
+ */
+export interface QueryProfileDefaults {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly serviceTimeMs: Sourced<number>;
+  /**
+   * The profile this query becomes once its table has the right index (an
+   * unindexed scan becomes an indexed range scan). Absent: an index changes
+   * nothing.
+   */
+  readonly indexedAs?: Sourced<string>;
+}
+
+/** Every query profile, keyed by id. */
+export const queryProfileDefaults: Readonly<
+  Record<string, QueryProfileDefaults>
+> = queryProfilesJson;
 
 /** Defaults for every component kind, keyed by component id. */
 export const componentDefaults: {

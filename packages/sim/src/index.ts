@@ -14,8 +14,20 @@ export {
   type RatePoint,
   type RequestMix,
 } from "./clients";
-export { componentSpecFromContent } from "./content";
-export { createSim, isDown, run, setNodeDown, step } from "./engine";
+export {
+  componentSpecFromContent,
+  ContentError,
+  queryMixFromContent,
+  queryProfileFromContent,
+} from "./content";
+export {
+  createSim,
+  isDown,
+  run,
+  setNodeDown,
+  setNodeIndexed,
+  step,
+} from "./engine";
 export {
   latencyPercentileMs,
   sakasegawaWaitMs,
@@ -48,7 +60,14 @@ export {
   type RngDraw,
   type RngState,
 } from "./rng";
-export { mixServiceTimeMs, serviceTimeFor } from "./service";
+export {
+  mixServiceTimeMs,
+  queriesFor,
+  runsAs,
+  serversOf,
+  serviceTimeFor,
+  type CostedNode,
+} from "./service";
 export { TopologyError, topologicalOrder, validateTopology } from "./topology";
 export { TrafficError, validateTraffic } from "./traffic";
 export * from "./types";

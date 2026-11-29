@@ -1,30 +1,36 @@
-// The database component: a PostgreSQL-like primary. Reads and writes take
-// different service times, so a node's service time follows its request
-// mix; its concurrency is its connection pool, not instance threads.
+// The database component: a PostgreSQL-like primary. Reads and writes run
+// different queries, so a node's service time follows its request mix; its
+// concurrency is its vCPUs, behind a connection pool, not instance threads.
+// Query profiles themselves are in profiles.test.ts.
 
 import { componentDefaults } from "@uptown/content";
 import { describe, expect, it } from "vitest";
 import { componentSpecFromContent } from "./content";
 import { createSim, run } from "./engine";
-import { mixServiceTimeMs, serviceTimeFor } from "./service";
+import { mixServiceTimeMs, serversOf, serviceTimeFor } from "./service";
 import { validateTopology } from "./topology";
 import type {
   ComponentSpec,
   NodeInstance,
   NodeMetrics,
+  QueryProfile,
   Snapshot,
   Topology,
   Traffic,
 } from "./types";
 
-// Test fixture, not a default: real numbers live in @uptown/content.
+// Test fixtures, not defaults: real numbers live in @uptown/content.
+const read10: QueryProfile = { id: "read", name: "Read", serviceTimeMs: 10 };
+const write40: QueryProfile = { id: "write", name: "Write", serviceTimeMs: 40 };
 const db: ComponentSpec = {
   id: "db",
   name: "Database",
-  concurrencyPerInstance: 10, // the pool
+  concurrencyPerInstance: 10,
   serviceTimeMs: 10,
-  readServiceTimeMs: 10, // pool capacity 10 × 1000 / 10 = 1,000 reads/s
-  writeServiceTimeMs: 40, // 10 × 1000 / 40 = 250 writes/s
+  queries: {
+    read: [{ profile: read10, count: 1 }], // 10 × 1000 / 10 = 1,000 reads/s
+    write: [{ profile: write40, count: 1 }], // 10 × 1000 / 40 = 250 writes/s
+  },
   costPerInstanceHour: 0.2,
   queueCapacity: 50,
   timeoutMs: 60_000,
@@ -65,25 +71,25 @@ const dbAlone = (spec: ComponentSpec = db): Topology => ({
 
 describe("service time by request type", () => {
   it("each type takes its own service time; one without its own takes serviceTimeMs", () => {
-    expect(serviceTimeFor(db, "read")).toBe(10);
-    expect(serviceTimeFor(db, "write")).toBe(40);
-    expect(serviceTimeFor(db, "static")).toBe(10);
+    expect(serviceTimeFor(node("db", db), "read")).toBe(10);
+    expect(serviceTimeFor(node("db", db), "write")).toBe(40);
+    expect(serviceTimeFor(node("db", db), "static")).toBe(10);
     const plain: ComponentSpec = {
       ...db,
-      readServiceTimeMs: undefined,
-      writeServiceTimeMs: undefined,
+      queries: undefined,
       serviceTimeMs: 25,
     };
-    expect(serviceTimeFor(plain, "write")).toBe(25);
+    expect(serviceTimeFor(node("db", plain), "write")).toBe(25);
   });
 
   it("a mix's service time is the request-weighted mean of its types' service times", () => {
-    expect(mixServiceTimeMs(db, mix(100))).toBe(10);
-    expect(mixServiceTimeMs(db, mix(0, 100))).toBe(40);
+    const n = node("db", db);
+    expect(mixServiceTimeMs(n, mix(100))).toBe(10);
+    expect(mixServiceTimeMs(n, mix(0, 100))).toBe(40);
     // 3 reads for every write: 0.75 × 10 + 0.25 × 40 = 17.5 ms.
-    expect(mixServiceTimeMs(db, mix(30, 10))).toBeCloseTo(17.5);
+    expect(mixServiceTimeMs(n, mix(30, 10))).toBeCloseTo(17.5);
     // An empty mix (nothing at the node) falls back to serviceTimeMs.
-    expect(mixServiceTimeMs(db, mix())).toBe(10);
+    expect(mixServiceTimeMs(n, mix())).toBe(10);
   });
 
   it("utilization follows the mix: the same rate costs 4× as much as writes", () => {
@@ -162,13 +168,15 @@ describe("service time by request type", () => {
     ).toBeCloseTo(10);
   });
 
-  it("rejects a non-positive per-type service time", () => {
-    expect(() =>
-      validateTopology(dbAlone({ ...db, writeServiceTimeMs: 0 })),
-    ).toThrow(/writeServiceTimeMs/);
-    expect(() =>
-      validateTopology(dbAlone({ ...db, readServiceTimeMs: -1 })),
-    ).toThrow(/readServiceTimeMs/);
+  it("rejects a query profile with a non-positive service time", () => {
+    const bad = (serviceTimeMs: number): ComponentSpec => ({
+      ...db,
+      queries: {
+        write: [{ profile: { ...write40, serviceTimeMs }, count: 1 }],
+      },
+    });
+    expect(() => validateTopology(dbAlone(bad(0)))).toThrow(/serviceTimeMs/);
+    expect(() => validateTopology(dbAlone(bad(-1)))).toThrow(/serviceTimeMs/);
   });
 });
 
@@ -176,36 +184,37 @@ describe("database component defaults from @uptown/content", () => {
   const defaults = componentDefaults.database;
   const spec = componentSpecFromContent(defaults);
 
-  it("is a valid component spec with its own read and write service times", () => {
+  const n = node("db", spec);
+
+  it("is a valid component spec whose reads and writes run their own queries", () => {
     expect(spec.id).toBe("database");
     expect(() => validateTopology(dbAlone(spec))).not.toThrow();
-    expect(spec.readServiceTimeMs).toBeDefined();
-    expect(spec.writeServiceTimeMs).toBeDefined();
     // A write (a pgbench TPC-B transaction) costs more than a read.
-    expect(spec.writeServiceTimeMs!).toBeGreaterThan(spec.readServiceTimeMs!);
-    expect(spec.writeServiceTimeMs! / spec.readServiceTimeMs!).toBeLessThan(5);
-    // Milliseconds, not microseconds or seconds.
-    expect(spec.readServiceTimeMs!).toBeGreaterThan(1);
-    expect(spec.writeServiceTimeMs!).toBeLessThan(100);
+    const read = serviceTimeFor(n, "read");
+    const write = serviceTimeFor(n, "write");
+    expect(write).toBeGreaterThan(read);
+    expect(write / read).toBeLessThan(5);
+    // About a millisecond each on an idle database.
+    expect(read).toBeGreaterThan(0.5);
+    expect(write).toBeLessThan(5);
   });
 
-  it("its concurrency is a connection pool: PgBouncer's default 20, under Postgres' 100 connections", () => {
-    expect(spec.concurrencyPerInstance).toBe(20);
-    expect(defaults.concurrencyPerInstance.source).toMatch(/PgBouncer/);
-    expect(defaults.concurrencyPerInstance.source).toMatch(/default_pool_size/);
-    expect(defaults.concurrencyPerInstance.source).toMatch(/max_connections/);
-    // Clients beyond the pool wait in PgBouncer, up to max_client_conn.
+  it("runs as many queries at once as it has vCPUs, behind PgBouncer's 20-connection pool", () => {
+    expect(spec.concurrencyPerInstance).toBe(2);
+    expect(spec.poolSize).toBe(20);
+    expect(defaults.poolSize?.source).toMatch(/PgBouncer/);
+    expect(defaults.poolSize?.source).toMatch(/default_pool_size/);
+    expect(defaults.poolSize?.source).toMatch(/max_connections/);
+    // Clients beyond those running wait, up to PgBouncer's max_client_conn.
     expect(spec.queueCapacity + spec.concurrencyPerInstance).toBe(100);
     expect(defaults.queueCapacity.source).toMatch(/max_client_conn/);
     expect(defaults.timeoutMs.source).toMatch(/query_wait_timeout/);
   });
 
-  it("derives the measured pgbench throughput from the pool and service times", () => {
+  it("derives the measured pgbench throughput from its vCPUs and query times", () => {
     // db.m5.large: 1,969 select-only and 1,249 TPC-B transactions/s.
-    const reads =
-      (spec.concurrencyPerInstance * 1000) / spec.readServiceTimeMs!;
-    const writes =
-      (spec.concurrencyPerInstance * 1000) / spec.writeServiceTimeMs!;
+    const reads = (serversOf(n) * 1000) / serviceTimeFor(n, "read");
+    const writes = (serversOf(n) * 1000) / serviceTimeFor(n, "write");
     expect(reads).toBeGreaterThan(1_900);
     expect(reads).toBeLessThan(2_050);
     expect(writes).toBeGreaterThan(1_200);
@@ -232,24 +241,25 @@ describe("database component defaults from @uptown/content", () => {
   });
 });
 
-describe("connection-pool-limited concurrency", () => {
+describe("vCPU-limited concurrency", () => {
   const spec = componentSpecFromContent(componentDefaults.database);
-  const pool = spec.concurrencyPerInstance;
-  const readCapacity = (pool * 1000) / spec.readServiceTimeMs!;
+  const vcpus = spec.concurrencyPerInstance; // under the 20-connection pool
+  const readMs = serviceTimeFor(node("db", spec), "read");
+  const readCapacity = (vcpus * 1000) / readMs;
 
-  it("never runs more queries at once than the pool has connections", () => {
+  it("never runs more queries at once than it has vCPUs", () => {
     for (const rate of [0.5, 0.9, 1.5].map((x) => x * readCapacity)) {
       const m = metrics(
         last(dbAlone(spec), [{ to: "db", rates: { read: rate } }]),
         "db",
       );
-      // Busy connections = served × S / 1000 (Little's law), at most the pool.
-      const busy = (m.servedRate * spec.readServiceTimeMs!) / 1000;
-      expect(busy).toBeLessThanOrEqual(pool + 1e-6);
+      // Busy vCPUs = served × S / 1000 (Little's law), at most the vCPUs.
+      const busy = (m.servedRate * readMs) / 1000;
+      expect(busy).toBeLessThanOrEqual(vcpus + 1e-6);
     }
   });
 
-  it("past the pool's capacity the rest waits for a connection, then is turned away", () => {
+  it("past its capacity the rest waits, then is turned away", () => {
     const over = metrics(
       last(dbAlone(spec), [{ to: "db", rates: { read: 1.2 * readCapacity } }]),
       "db",
@@ -262,7 +272,7 @@ describe("connection-pool-limited concurrency", () => {
     expect(over.errorRate).toBeLessThan(0.25 * readCapacity);
   });
 
-  it("a bigger pool serves proportionally more, the same pool on more instances too", () => {
+  it("more vCPUs serve proportionally more, the same on more instances too", () => {
     const rate = 1.5 * readCapacity;
     const served = (s: ComponentSpec, instances = 1) =>
       metrics(
@@ -272,16 +282,16 @@ describe("connection-pool-limited concurrency", () => {
         "db",
       ).servedRate;
     const base = served(spec);
-    expect(served({ ...spec, concurrencyPerInstance: 2 * pool })).toBeCloseTo(
+    expect(served({ ...spec, concurrencyPerInstance: 2 * vcpus })).toBeCloseTo(
       Math.min(rate, 2 * base),
       0,
     );
     expect(served(spec, 2)).toBeCloseTo(Math.min(rate, 2 * base), 0);
   });
 
-  it("instance threads do not matter: an app with many threads still queues on a small pool", () => {
-    // 200 app threads calling a 20-connection pool: the app's threads are
-    // held waiting on the database's queue, not doing more queries at once.
+  it("instance threads do not matter: an app with many threads still queues on two vCPUs", () => {
+    // 200 app threads calling a 2-vCPU database: the app's threads are held
+    // waiting on the database's queue, not doing more queries at once.
     const app: ComponentSpec = {
       id: "app",
       name: "App",
@@ -301,11 +311,11 @@ describe("connection-pool-limited concurrency", () => {
     const d = metrics(s, "db");
     const a = metrics(s, "app");
     expect(d.utilization).toBeCloseTo(0.97, 1);
-    // The database queues (waiting for a connection) and the app's threads
-    // wait with it: D is the database's response, well above its 10 ms.
+    // The database queues (waiting for a vCPU) and the app's threads wait
+    // with it: D is the database's response, well above its ~1 ms.
     expect(d.queueDepth).toBeGreaterThan(1);
     expect(a.downstreamMs).toBeCloseTo(d.responseMs, 0);
-    expect(a.downstreamMs).toBeGreaterThan(spec.readServiceTimeMs! * 1.2);
+    expect(a.downstreamMs).toBeGreaterThan(readMs * 1.2);
   });
 });
 
@@ -333,14 +343,15 @@ describe("database as a cache-aside downstream", () => {
   const c = metrics(s, "cache");
   const d = metrics(s, "db");
   const h = cache.hitRate!;
+  const dbNode = node("db", database);
 
   it("the database does the work of the misses and every write", () => {
     expect(d.servedRate).toBeCloseTo(900 * (1 - h) + 100, 3);
     expect(c.completedRate).toBeCloseTo(900 * h, 3);
     // Its service time is the mix it sees: the misses and the writes.
     expect(d.effectiveServiceMs).toBeCloseTo(
-      (900 * (1 - h) * database.readServiceTimeMs! +
-        100 * database.writeServiceTimeMs!) /
+      (900 * (1 - h) * serviceTimeFor(dbNode, "read") +
+        100 * serviceTimeFor(dbNode, "write")) /
         (900 * (1 - h) + 100),
       3,
     );
@@ -357,7 +368,7 @@ describe("database as a cache-aside downstream", () => {
       0,
     );
     expect(a.downstreamMs).toBeGreaterThan(
-      callingDb * database.readServiceTimeMs!,
+      callingDb * serviceTimeFor(dbNode, "read"),
     );
     expect(a.inCall).toBeCloseTo((a.servedRate * a.downstreamMs) / 1000, 3);
     expect(s.totals.errorRate).toBeLessThan(1e-6);

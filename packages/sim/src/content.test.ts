@@ -9,9 +9,11 @@ describe("every component in @uptown/content", () => {
     for (const [id, component] of Object.entries(componentDefaults)) {
       for (const [key, field] of Object.entries(component)) {
         if (typeof field !== "object") continue;
-        expect(["number", "boolean", "string"], `${id}.${key}`).toContain(
-          typeof field.value,
-        );
+        // Plain values; a data store's queries are counts by profile.
+        expect(
+          key === "queries" ? ["object"] : ["number", "boolean", "string"],
+          `${id}.${key}`,
+        ).toContain(typeof field.value);
         expect(field.source.trim().length, `${id}.${key}`).toBeGreaterThan(10);
       }
     }

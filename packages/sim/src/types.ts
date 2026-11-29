@@ -45,19 +45,26 @@ export interface ComponentSpec {
   /**
    * S: mean time one server takes per request, in ms. Throughput is derived
    * from it, μ = concurrencyPerInstance × 1000 / S, so the two never disagree.
-   * The time for every request type without its own (readServiceTimeMs,
-   * writeServiceTimeMs), and an idle node's response time before the first
-   * tick.
+   * The time for every request type without queries of its own (see
+   * `queries`), and an idle node's response time before the first tick.
    */
   readonly serviceTimeMs: number;
   /**
-   * S for reads, ms, in place of serviceTimeMs (a database answers a read
-   * faster than it commits a write). A node's S is then the mean over the
-   * request mix at it (see mixServiceTimeMs). Absent: serviceTimeMs.
+   * What one request of each type costs, as the queries it runs (a data
+   * store): S_type = Σ count × the profile's service time. A node's S is
+   * then the mean over the request mix at it (see mixServiceTimeMs). A
+   * type without an entry takes serviceTimeMs. A node may replace a type's
+   * entry (NodeInstance.queries).
    */
-  readonly readServiceTimeMs?: number;
-  /** S for writes, ms, in place of serviceTimeMs. Absent: serviceTimeMs. */
-  readonly writeServiceTimeMs?: number;
+  readonly queries?: QueryMix;
+  /**
+   * Admission limit per instance (a database's connection pool): at most
+   * this many requests are inside one instance at once. The servers are
+   * min(concurrencyPerInstance, poolSize) per instance, so a pool smaller
+   * than the parallelism leaves servers idle and a bigger one adds none.
+   * Absent: no limit beyond concurrencyPerInstance.
+   */
+  readonly poolSize?: number;
   /**
    * What the component offers as a data store, for requirement checks
    * (checkRequirements). Absent: it stores no data (a server, a balancer).
@@ -109,6 +116,31 @@ export interface ComponentSpec {
   readonly aside?: boolean;
 }
 
+/**
+ * One kind of database query (from @uptown/content): the time one query
+ * holds one of the node's parallel servers (a vCPU), ms.
+ */
+export interface QueryProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly serviceTimeMs: number;
+  /**
+   * The profile this query becomes on a node whose tables have the index
+   * (NodeInstance.indexed): an unindexed scan becomes an indexed range.
+   * Absent: an index changes nothing.
+   */
+  readonly indexed?: QueryProfile;
+}
+
+/** How many queries of a profile one request runs, on average (may be a fraction: 0.2 = one request in five). */
+export interface QueryCount {
+  readonly profile: QueryProfile;
+  readonly count: number;
+}
+
+/** The queries one request of each type runs. A type without an entry has none of its own. */
+export type QueryMix = Partial<Record<RequestType, readonly QueryCount[]>>;
+
 /** How up to date a store's reads are with its writes. */
 export type Consistency = "strong" | "eventual";
 
@@ -146,6 +178,18 @@ export interface NodeInstance {
    * A plain input for now; later it will follow from working set and TTL.
    */
   readonly hitRate?: number;
+  /**
+   * The queries this node's requests run, per type, in place of its
+   * component's (ComponentSpec.queries) for each type it names: what the
+   * service using a database asks of it.
+   */
+  readonly queries?: QueryMix;
+  /**
+   * Whether the node's tables have the indexes its queries need: every
+   * query profile with an indexed version (QueryProfile.indexed) runs as
+   * that one. The player's "add an index". Absent means false.
+   */
+  readonly indexed?: boolean;
 }
 
 /**

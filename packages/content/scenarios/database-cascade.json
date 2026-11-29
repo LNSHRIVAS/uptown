@@ -1,6 +1,6 @@
 {
   "name": "Slow database saturates the app servers",
-  "description": "Traffic ramps from 675 to 1,850 req/s through an AWS Application Load Balancer to three groups of 45 app servers, which call one PostgreSQL database (through PgBouncer's 20-connection pool) on every request. Alone the app servers handle 2,025 req/s, but each request holds a Puma thread while it waits on the database (200 ms of work plus the database's response). Up to ~1,500 req/s the database answers in ~11 ms (a read 10.2 ms, a write 16 ms). Near the top of the ramp its pool is ~97% busy, ~25 requests wait for a connection and it answers in ~25 ms instead of 11, so each thread is busy ~225 ms and the app servers top out near 1,800 req/s. Past about 115 s they saturate and the backlog builds in their queues; by ~145 s the queues are full and requests are turned away there, before they reach the database. The database itself never fails a request and the balancer never comes close to its limits: the errors show at the app servers, the cause is the database's pool. Scaled up from the stand-in version (a 50 ms, 2-connection database at 15 → 39 req/s) because the real database is fast.",
+  "description": "Traffic ramps from 30 to 82 req/s through an AWS Application Load Balancer to three groups of 2 app servers (90 req/s alone), which call one PostgreSQL database (2 vCPUs behind PgBouncer's 20-connection pool) on every request. The noticeboard's pages are heavy: each read fetches a post by key and runs 1.2 aggregate reports on average (post counts per category), ~24 ms of vCPU time, so the database's service time is ~21.5 ms and it answers in ~25 ms at low traffic. Each request holds a Puma thread for its own 200 ms plus that answer. As traffic rises the database gets busier and slower (~60% and ~34 ms at 56 req/s, ~75% and ~50 ms near the peak), each thread is held ~250 ms and the app servers top out near 70 req/s. Past about 100 s they saturate and the backlog builds in their queues; from ~140 s requests that waited 30 s time out there. The database itself never fails a request and is never full, and the balancer never comes close to its limits: the errors show at the app servers, the cause is the database's heavy queries. The same servers carry the whole peak on a database whose reads are plain key lookups.",
   "seed": 1,
   "durationSeconds": 180,
   "nodes": [
@@ -11,21 +11,30 @@
     {
       "id": "app1",
       "component": "server",
-      "instances": 45
+      "instances": 2
     },
     {
       "id": "app2",
       "component": "server",
-      "instances": 45
+      "instances": 2
     },
     {
       "id": "app3",
       "component": "server",
-      "instances": 45
+      "instances": 2
     },
     {
       "id": "db",
-      "component": "database"
+      "component": "database",
+      "queries": {
+        "read": {
+          "counts": {
+            "pk-lookup": 1,
+            "aggregate-report": 1.2
+          },
+          "reason": "The noticeboard's pages are heavier than one lookup: every read fetches its post by primary key (1 pk-lookup) and the front page shows post counts per category, an aggregate over the posts table (1 aggregate-report); one read in five is a category page with a second report (0.2 more), so 1.2 reports per read (query-profiles.json). Writes are the database's default, one small write transaction."
+        }
+      }
     }
   ],
   "edges": [
@@ -63,15 +72,15 @@
         "points": [
           {
             "atSeconds": 0,
-            "rps": 675
+            "rps": 30
           },
           {
             "atSeconds": 120,
-            "rps": 1850
+            "rps": 82
           },
           {
             "atSeconds": 180,
-            "rps": 1850
+            "rps": 82
           }
         ]
       },
@@ -79,7 +88,7 @@
         "read": 90,
         "write": 10
       },
-      "source": "Rate: ramps from a third of the three app servers' derived capacity (3 nodes × 45 instances × 15 req/s = 2,025 req/s, components/server.json) to 1,850 req/s, still below that, so only the time spent waiting on the database can saturate them. The ramp is scaled up from the earlier 15 → 39 req/s (the shape and the share of app capacity are kept, the peak is a little higher): a real database answers in ~11 ms, so it only slows a 200 ms app server once its connection pool is nearly busy, at ~1,860 req/s for this mix (components/database.json). Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
+      "source": "Rate: ramps from a third of the three app groups' derived capacity (3 nodes × 2 instances × 15 req/s = 90 req/s, components/server.json) to 82 req/s, still below it, so only the time spent waiting on the database can saturate them. Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
     }
   ]
 }

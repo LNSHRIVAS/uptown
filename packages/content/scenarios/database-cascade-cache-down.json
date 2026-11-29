@@ -1,6 +1,6 @@
 {
   "name": "The cache goes down at peak",
-  "description": "The cached setup of database-cascade-cache.json, with the cache down from 130 s to 160 s at peak (1,850 req/s). The app servers' cache client fails open: every read becomes a miss and goes straight to the database, as Rails' Redis cache store does when Redis is unavailable. The database's load jumps back to all 1,850 req/s, its pool is ~97% busy and it answers in ~25 ms; each thread is held ~225 ms again, the servers saturate at ~1,800 req/s and their backlog builds by ~55 requests a second, until near the end of the outage their queues are full and they turn requests away. When the cache returns, the servers serve ~2,000 req/s and drain the backlog in about ten seconds.",
+  "description": "The cached setup of database-cascade-cache.json, with the cache down from 130 s to 160 s at peak (82 req/s). The app servers' cache client fails open: every read becomes a miss and goes straight to the database, as Rails' Redis cache store does when Redis is unavailable. The database gets the noticeboard's heavy reads again: it is ~76% busy and answers in ~51 ms, each thread is held ~250 ms, the servers saturate near 70 req/s and their backlog builds by ~12 requests a second, so by the end of the outage requests wait over 20 s and the first ones time out. When the cache returns, the servers serve ~88 req/s and drain the backlog in about a minute and a quarter, slowly, because at 92% they have little headroom.",
   "seed": 1,
   "durationSeconds": 240,
   "nodes": [
@@ -11,17 +11,17 @@
     {
       "id": "app1",
       "component": "server",
-      "instances": 45
+      "instances": 2
     },
     {
       "id": "app2",
       "component": "server",
-      "instances": 45
+      "instances": 2
     },
     {
       "id": "app3",
       "component": "server",
-      "instances": 45
+      "instances": 2
     },
     {
       "id": "cache",
@@ -29,7 +29,16 @@
     },
     {
       "id": "db",
-      "component": "database"
+      "component": "database",
+      "queries": {
+        "read": {
+          "counts": {
+            "pk-lookup": 1,
+            "aggregate-report": 1.2
+          },
+          "reason": "The noticeboard's pages are heavier than one lookup: every read fetches its post by primary key (1 pk-lookup) and the front page shows post counts per category, an aggregate over the posts table (1 aggregate-report); one read in five is a category page with a second report (0.2 more), so 1.2 reports per read (query-profiles.json). Writes are the database's default, one small write transaction."
+        }
+      }
     }
   ],
   "edges": [
@@ -71,15 +80,15 @@
         "points": [
           {
             "atSeconds": 0,
-            "rps": 675
+            "rps": 30
           },
           {
             "atSeconds": 120,
-            "rps": 1850
+            "rps": 82
           },
           {
-            "atSeconds": 180,
-            "rps": 1850
+            "atSeconds": 240,
+            "rps": 82
           }
         ]
       },
@@ -87,7 +96,7 @@
         "read": 90,
         "write": 10
       },
-      "source": "Rate: ramps from a third of the three app servers' derived capacity (3 nodes × 45 instances × 15 req/s = 2,025 req/s, components/server.json) to 1,850 req/s, still below that, so only the time spent waiting on the database can saturate them. The ramp is scaled up from the earlier 15 → 39 req/s (the shape and the share of app capacity are kept, the peak is a little higher): a real database answers in ~11 ms, so it only slows a 200 ms app server once its connection pool is nearly busy, at ~1,860 req/s for this mix (components/database.json). Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
+      "source": "Rate: ramps from a third of the three app groups' derived capacity (3 nodes × 2 instances × 15 req/s = 90 req/s, components/server.json) to 82 req/s, still below it, so only the time spent waiting on the database can saturate them. Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
     }
   ],
   "events": [

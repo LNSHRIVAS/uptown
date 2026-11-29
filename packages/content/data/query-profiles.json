@@ -1,0 +1,51 @@
+{
+  "pk-lookup": {
+    "id": "pk-lookup",
+    "name": "Primary-key lookup",
+    "description": "One row by its primary key through a B-tree index, e.g. SELECT * FROM menu_items WHERE id = $1.",
+    "serviceTimeMs": {
+      "value": 1.02,
+      "source": "pgbench <builtin: select only> (one SELECT by primary key per transaction) on Amazon RDS for PostgreSQL db.m5.large, 2 vCPUs, scale 1000, 100 clients: \"tps = 1969.344251\" (AWS Database Blog, \"Performance impact of idle PostgreSQL connections\", 2021, https://aws.amazon.com/blogs/database/performance-impact-of-idle-postgresql-connections/). The 2 vCPUs do the work (components/database.json, concurrencyPerInstance), so one query holds one of them for 2 × 1000 / 1,969 ≈ 1.02 ms: the time of a query on an idle database, client round trip and parse/plan included, and the derived capacity is the measured 1,969 queries/s. It is also every heavier profile's fixed per-query overhead. Assumption: the 100 clients keep both vCPUs busy, so the throughput is CPU-bound and flat in the client count."
+    }
+  },
+  "write-transaction": {
+    "id": "write-transaction",
+    "name": "Write transaction",
+    "description": "A small OLTP write: BEGIN; three UPDATEs by key, a SELECT and an INSERT; COMMIT (pgbench's TPC-B-like transaction, e.g. placing an order or a bank transfer).",
+    "serviceTimeMs": {
+      "value": 1.6,
+      "source": "pgbench <builtin: TPC-B (sort of)> on the same db.m5.large run as pk-lookup: \"tps = 1249.096708\" (AWS Database Blog, \"Performance impact of idle PostgreSQL connections\", 2021, https://aws.amazon.com/blogs/database/performance-impact-of-idle-postgresql-connections/). Over the 2 vCPUs, 2 × 1000 / 1,249 ≈ 1.60 ms per transaction, so the derived capacity is the measured 1,249 transactions/s: a write costs ~1.6 primary-key lookups."
+    }
+  },
+  "indexed-range": {
+    "id": "indexed-range",
+    "name": "Indexed range or join",
+    "description": "Rows found through an index, about a hundred of them, e.g. one customer's orders: SELECT * FROM orders WHERE customer_id = $1 ORDER BY placed_at DESC, with an index on customer_id. Also an index-driven nested-loop join of that size.",
+    "serviceTimeMs": {
+      "value": 1.47,
+      "source": "pk-lookup's 1.02 ms per-query overhead plus the execution of an index range scan returning 100 rows: PostgreSQL docs, Using EXPLAIN, EXPLAIN ANALYZE of SELECT * FROM tenk1 t1, tenk2 t2 WHERE t1.unique1 < 100 AND t1.unique2 = t2.unique2: \"Bitmap Heap Scan on tenk1 t1 (cost=5.06..224.98 rows=100 width=244) (actual time=0.030..0.450 rows=100.00 loops=1)\" (https://www.postgresql.org/docs/current/using-explain.html), so 1.02 + 0.45 ≈ 1.47 ms. The docs' index nested-loop join of 10 rows takes \"Execution Time: 0.073 ms\" (same page), well inside that. The docs' machine is not the RDS one; the overhead dominates either way."
+    }
+  },
+  "aggregate-report": {
+    "id": "aggregate-report",
+    "name": "Aggregate report",
+    "description": "A summary over a whole 100,000-row table, e.g. SELECT category, count(*), sum(amount) FROM ledger GROUP BY category: a sequential scan of every row.",
+    "serviceTimeMs": {
+      "value": 18.9,
+      "source": "pk-lookup's 1.02 ms per-query overhead plus a sequential scan of 100,000 rows at the rate PostgreSQL's docs measure for a cached 10,000-row table: \"Seq Scan on tenk2 t2 (cost=0.00..445.00 rows=10000 width=244) (actual time=0.026..1.790 rows=10000.00 loops=1)\" with \"Buffers: shared hit=345\", all pages in memory (PostgreSQL docs, Using EXPLAIN, https://www.postgresql.org/docs/current/using-explain.html; tenk1 \"has 345 disk pages and 10000 rows\", same page). So 100,000 rows take 10 × 1.79 ≈ 17.9 ms, and the query 1.02 + 17.9 ≈ 18.9 ms. The aggregation's own CPU (hashing each row into its group) is not counted, so this is the low end; a table that does not fit in memory reads from disk and is slower still. The docs' planner costs a scan the same way, linearly: \"(disk pages read * seq_page_cost) + (rows scanned * cpu_tuple_cost)\" (same page)."
+    }
+  },
+  "unindexed-scan": {
+    "id": "unindexed-scan",
+    "name": "Unindexed scan",
+    "description": "A filter on a column with no index over a 550,000-row table, e.g. one customer's orders, SELECT * FROM orders WHERE customer_id = $1, without an index on customer_id: Postgres reads every row to find a hundred. With the index it becomes indexed-range.",
+    "serviceTimeMs": {
+      "value": 99.5,
+      "source": "pk-lookup's 1.02 ms per-query overhead plus a sequential scan of 550,000 rows (a town bakery's orders: ~300 a day for five years) at the rate PostgreSQL's docs measure for a cached 10,000-row table, \"Seq Scan on tenk2 t2 (cost=0.00..445.00 rows=10000 width=244) (actual time=0.026..1.790 rows=10000.00 loops=1)\" (PostgreSQL docs, Using EXPLAIN, https://www.postgresql.org/docs/current/using-explain.html): 55 × 1.79 ≈ 98.5 ms, so 1.02 + 98.5 ≈ 99.5 ms. Without an index on the filtered column the planner has no other path: \"With no advance preparation, the system would have to scan the entire test1 table, row by row, to find all matching entries\" (PostgreSQL docs, Indexes, Introduction, https://www.postgresql.org/docs/current/indexes-intro.html). All pages are taken to be in memory, so this is the low end."
+    },
+    "indexedAs": {
+      "value": "indexed-range",
+      "source": "With a B-tree index on the filtered column the same query reads only the matching rows: \"if the system has been instructed to maintain an index on the id column, it can use a more efficient method for locating matching rows\" (PostgreSQL docs, Indexes, Introduction, https://www.postgresql.org/docs/current/indexes-intro.html), which is indexed-range's index range scan."
+    }
+  }
+}
