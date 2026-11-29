@@ -4,6 +4,16 @@
 // - No imports from rendering, DOM, React, Three.js or Node.
 // - No Math.random(): use the seeded RNG.
 // - No magic numbers: defaults live in @uptown/content with a source.
+export {
+  ClientError,
+  clientTraffic,
+  rateAt,
+  validateClients,
+  type Client,
+  type RateCurve,
+  type RatePoint,
+  type RequestMix,
+} from "./clients";
 export { componentSpecFromContent } from "./content";
 export { createSim, run, step } from "./engine";
 export {
