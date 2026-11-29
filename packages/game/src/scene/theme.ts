@@ -281,14 +281,16 @@ export const theme = {
   /** The ring on the floor round the node the engineer panel shows. */
   selection: {
     color: "#2f7d5a",
-    /** Gap between the block's glow radius and the ring. */
-    gap: 0.05,
+    /** Gap between one unit's footprint (its half diagonal) and the ring. */
+    gap: 0.3,
     width: 0.09,
     opacity: 0.9,
+    /** Pointer travel, px, past which a press is a pan, not a click. */
+    clickSlopPx: 4,
   },
   /** The engineer panel's sparklines (ui/EngineerPanel.tsx). */
   sparkline: {
-    width: 120,
+    width: 104,
     height: 26,
     strokeWidth: 1.5,
     colors: {
