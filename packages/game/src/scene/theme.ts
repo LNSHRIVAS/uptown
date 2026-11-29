@@ -278,6 +278,41 @@ export const theme = {
     color: "#ef5a4b",
     opacity: 0.75,
   },
+  /** The ring on the floor round the node the engineer panel shows. */
+  selection: {
+    color: "#2f7d5a",
+    /** Gap between the block's glow radius and the ring. */
+    gap: 0.05,
+    width: 0.09,
+    opacity: 0.9,
+  },
+  /** The engineer panel's sparklines (ui/EngineerPanel.tsx). */
+  sparkline: {
+    width: 120,
+    height: 26,
+    strokeWidth: 1.5,
+    colors: {
+      utilization: "#d98a2b",
+      latency: "#3f7fbf",
+      errors: "#c2493d",
+    },
+    /** The dashed line at 100% busy on the utilization chart. */
+    fullColor: "#b8b0a0",
+  },
+  /**
+   * When the engineer panel's "what's happening here" line (ui/engineer.ts)
+   * calls something busy, mostly waiting, or worth mentioning.
+   */
+  insight: {
+    /** Utilization from which a node is "busy": where the heat turns red. */
+    busy: 0.85,
+    /** Share of a thread's time spent in sync calls (D / S_eff) to say it waits on them. */
+    waitingShare: 0.5,
+    /** Rates below this (req/s) are noise: the tooltip's "Failing" cut-off too. */
+    minRate: 0.005,
+    /** A broker's oldest message older than this, ms, is "piling up". */
+    behindMs: 2_000,
+  },
   /** A broker's backlog → parcels piled on shelves beside it. */
   shelves: {
     rows: 3,
