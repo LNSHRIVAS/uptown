@@ -431,6 +431,7 @@ function serveDownNode(
     responseMs: 0,
     metrics: Object.freeze({
       nodeId: node.id,
+      down: isDown(node),
       arrivalRate: sumMix(arrival.live) + sumMix(arrival.abandoned),
       servedRate: 0,
       errorRate: sumMix(arrival.live) + sumMix(queued.live) / dtSeconds,
@@ -548,6 +549,7 @@ function serveNode(
     responseMs,
     metrics: Object.freeze({
       nodeId: node.id,
+      down: isDown(node),
       arrivalRate,
       servedRate: q.servedRate * liveFraction,
       errorRate: q.errorRate * liveFraction,

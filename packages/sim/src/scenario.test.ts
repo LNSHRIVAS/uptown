@@ -251,4 +251,17 @@ describe("report table", () => {
     );
     expect(rows[0]).toContain("—");
   });
+
+  it("shows a down node as down", () => {
+    const rows: string[] = [];
+    runScenario(
+      parseScenario({
+        ...ok,
+        durationSeconds: 1,
+        nodes: [{ id: "app", component: "server", down: true }],
+      }),
+      (s) => rows.push(reportRow(s)),
+    );
+    expect(rows[0]).toMatch(/down\s+—$/);
+  });
 });

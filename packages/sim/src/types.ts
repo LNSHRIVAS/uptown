@@ -165,6 +165,8 @@ export interface Sim {
 /** One node's metrics for one tick. */
 export interface NodeMetrics {
   readonly nodeId: string;
+  /** Whether the node was down this tick (see NodeInstance.down). */
+  readonly down: boolean;
   /** λ: total inbound rate, req/s, abandoned load included. */
   readonly arrivalRate: number;
   /** Rate of live requests completed in time and forwarded downstream, req/s. */

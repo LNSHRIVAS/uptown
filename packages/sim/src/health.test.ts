@@ -81,6 +81,8 @@ describe("load balancer with down targets", () => {
     expect(metrics(s, "a").arrivalRate).toBeCloseTo(60, 6);
     expect(metrics(s, "b").arrivalRate).toBeCloseTo(60, 6);
     expect(metrics(s, "c").arrivalRate).toBe(0);
+    expect(metrics(s, "c").down).toBe(true);
+    expect(metrics(s, "a").down).toBe(false);
     expect(s.totals.errorRate).toBeLessThan(1e-9);
     expect(s.totals.throughput).toBeCloseTo(120, 6);
   });

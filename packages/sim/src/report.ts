@@ -61,7 +61,10 @@ export function reportRow(snapshot: Snapshot): string {
     .map((cell, i) => cell.padStart(SYSTEM_COLUMNS[i]!.width))
     .join(" ");
   const nodes = snapshot.nodes.map((n) =>
-    [`${fixed(n.utilization * PERCENT, 0)}%`, fixed(n.queueDepth, 0)]
+    (n.down
+      ? ["down", "—"]
+      : [`${fixed(n.utilization * PERCENT, 0)}%`, fixed(n.queueDepth, 0)]
+    )
       .map((cell, i) => cell.padStart(NODE_COLUMNS[i]!.width))
       .join(" "),
   );
