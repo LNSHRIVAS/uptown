@@ -38,6 +38,8 @@ export interface SimDefaults {
   readonly ticksPerSecond: Sourced<number>;
   /** Hours in a billing month, to turn hourly costs into monthly ones. */
   readonly hoursPerMonth: Sourced<number>;
+  /** Most downstream paths a node publishes to its callers (per-path timeouts). */
+  readonly maxResponsePaths: Sourced<number>;
 }
 
 export const simDefaults: SimDefaults = simJson;

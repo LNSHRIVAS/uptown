@@ -136,7 +136,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   - call shares: of the requests at node i (by type mix), the share calling
     edge e is f_e = Σ_t mix_t × [e carries t] × w_e / W_t, with W_t the
     total weight of the edges accepting type t (the same split routing uses)
-  - downstream time D_i = min(T_i, Σ_sync e f_e × R_to(e)), capped at the
+  - downstream time D_i = Σ_k p_k × min(T_i, d_k) over the paths k its
+    requests take below it (see per-path timeouts), each capped at the
     caller's timeout because the caller then gives up and frees the thread
   - effective service time S_eff = S + D is how long a thread is held. It
     drives capacity (c × 1000 / S_eff), ρ and Sakasegawa: a waiting request
@@ -162,13 +163,36 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     R_j = (1 − dropShare_j) × (S_eff,j + min(Wq_j, T_j)): dropped calls are
     rejected at once (fail fast), the rest hold the caller for S_eff plus
     the mean wait, which j's timeout caps
-  - timeout: a request at i fails when its wait plus D passes T, so the
-    queue's timeout formula uses the budget T − D. S itself stays outside
-    the timeout, as for a node that calls nothing; successful requests
-    take at most T + S
+  - timeout: a request at i fails when its wait plus its path's downstream
+    time passes T (per-path timeouts, below). S itself stays outside the
+    timeout, as for a node that calls nothing; successful requests take at
+    most T + S
+  - **per-path timeouts**: a node publishes, per request type, the paths a
+    sync call to it takes (`Sim.responsePaths`: {share, ms, outcome}, with
+    outcome answered, forwarded or refused): a cache's read hit, its miss
+    through the database, a dropped call at 0 ms. Each type's shares sum
+    to 1 and their mix-weighted mean is R. A caller's paths are its own
+    ways out (answered here or async at 0 ms, or a sync edge's share
+    f_e,t × each of the target's paths for t), and the queue's timeout
+    share is Σ_k p_k × P(wait > T − d_k), so a path slower than T always
+    fails while fast ones keep the mean low. The outcome follows the path:
+    of a type's requests, those on edge e time out at
+    τ_e,t = Σ_k p_k|e,t × P(wait > T − d_k), and the node sends its
+    in-time and its timed-out requests along its edges re-weighted by
+    1 − τ and τ. It also tells each target, per type, what share of each
+    flow was bound for one of the target's *answered* paths, and the
+    target (a cache) routes its live and abandoned arrivals by that share
+    instead of its own hit rate: the hits are what made it in time, the
+    abandoned load is mostly misses. A node publishes at most
+    `maxResponsePaths` (16, content/data/sim.json) per type, merging the
+    closest of one outcome (share-weighted, so R is kept). Simplifications:
+    a path's time is its mean (no spread within a path); the hint covers
+    answered versus forwarded at the next hop only, not which of several
+    forwarding edges, and applies to this tick's arrivals and backlog
+    alike
   - **one-tick lag**: nodes are served in topological order, callers before
-    their downstreams, so D uses each downstream's R from the *previous*
-    tick (`Sim.responseMs`, seeded with each node's own S). The loop is
+    their downstreams, so D uses each downstream's R (and paths) from the
+    *previous* tick (`Sim.responseMs`, seeded with each node's own S). The loop is
     negative feedback (a slower downstream makes the caller serve less,
     which unloads the downstream) and the carried N damps it; tests check
     that a busy chain settles to a steady state with D = R downstream
@@ -381,15 +405,12 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 
 ## Known issues
 
-- **Timeouts see only the mean downstream time.** A node checks its
-  timeout against D, the *mean* over all of its calls, so a slow path can
-  hide behind fast ones. Behind a cache, misses wait on the database while
-  hits answer in under a millisecond. In a read-through probe, before
-  cache-aside (app → cache → db with S = 300 ms, c = 2, at 20 reads +
-  5 writes per second), misses waited ~2.9 s against the cache's 1 s
-  timeout yet still "succeeded", because the mean is ~0.75 s. With cache-aside the same holds at the app, against its own
-  timeout. Possible fix: carry D per outcome or per path (hit, miss) and
-  apply the timeout to each.
+- **Latency is a number even when nothing succeeds.** p50/p99 come from
+  the queue model whatever the successful rate, so a node or the system
+  with ~0 ok/s still reports a latency (uploads-sync at 60–90 s shows
+  p50 ≈ 1.8 s at 0 ok/s).
+
+(Fixed: timeouts saw only the mean downstream time; see per-path timeouts.)
 
 ## Hard rules
 

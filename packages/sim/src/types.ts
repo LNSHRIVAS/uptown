@@ -326,6 +326,36 @@ export interface Sim {
    * before their downstreams. Starts at each node's own service time.
    */
   readonly responseMs: Readonly<Record<string, number>>;
+  /**
+   * The paths behind responseMs, keyed by node id, then request type: the
+   * shares of last tick's sync calls of that type to the node that took
+   * each path at and below it, and how long each held its caller, ms (a
+   * cache's read hits and misses, a dropped call at 0 ms). Each type's
+   * shares sum to 1; weighted by the node's request mix, their mean is
+   * responseMs. Callers hold each path against their own timeout (per-path
+   * timeouts, CLAUDE.md). Starts at one answered path of the node's own
+   * service time.
+   */
+  readonly responsePaths: Readonly<
+    Record<string, Readonly<Record<RequestType, readonly ResponsePath[]>>>
+  >;
+}
+
+/** A share of a node's requests and how long their downstream calls take, ms. */
+export interface DownstreamPath {
+  readonly share: number;
+  readonly ms: number;
+}
+
+/**
+ * One way a sync call can go at and below a node: the share of calls
+ * taking it, how long it holds the caller, ms, and what the node did with
+ * it: answered it itself (a cache hit, a type no edge takes, a request it
+ * handed on along an async edge), forwarded it along a sync edge, or
+ * refused it (dropped, or down: the call fails at once).
+ */
+export interface ResponsePath extends DownstreamPath {
+  readonly outcome: "answered" | "forwarded" | "refused";
 }
 
 /**

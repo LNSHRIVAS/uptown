@@ -6,5 +6,9 @@
   "hoursPerMonth": {
     "value": 730,
     "source": "365 days × 24 h ÷ 12 = 730 h, the month length cloud pricing uses (AWS Pricing Calculator assumes 730 hours per month, https://calculator.aws/; Heroku's $25/month dyno ÷ 730 h in components/server.json)"
+  },
+  "maxResponsePaths": {
+    "value": 16,
+    "source": "Uptown design decision (CLAUDE.md, per-path timeouts): a node publishes at most this many distinct downstream paths to its callers; beyond it the two paths closest in time are merged (share-weighted, so the mean is kept). Town topologies have a handful of paths (hit, miss, write), so this only bounds the work for large graphs."
   }
 }

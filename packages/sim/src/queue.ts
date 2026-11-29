@@ -27,6 +27,8 @@
 // evolve almost alike. The waiting queue Lq never exceeds the queue
 // capacity: arrivals that would overflow it are dropped.
 
+import type { DownstreamPath } from "./types";
+
 /** Everything one node needs for one tick. Units: req/s, ms, s, requests. */
 export interface QueueInput {
   /** λ: requests arriving per second this tick. */
@@ -41,6 +43,15 @@ export interface QueueInput {
    * timeout covers the wait plus D. Should not exceed timeoutMs.
    */
   readonly downstreamMs?: number;
+  /**
+   * The paths a request here takes below it, each with its share of the
+   * requests and its downstream time, ms (uncapped): a cache hit and a
+   * miss, say. Shares sum to 1; a path that calls nothing has ms 0. Each
+   * path is held against the timeout on its own: a request on path k fails
+   * when its wait passes T − d_k, so a slow path times out even when fast
+   * ones keep the mean D low. Without it, one path of D.
+   */
+  readonly downstreamPaths?: readonly DownstreamPath[];
   /** Most requests that can wait in the queue (not counting those in service). */
   readonly queueCapacity: number;
   /** A request whose wait plus downstream time passes this fails, ms. */
@@ -296,13 +307,20 @@ export function serveQueue(input: QueueInput): QueueResult {
   // its own work takes S and its calls go on downstream as abandoned load,
   // whether it waited past T itself or failed mid-call (T − D < wait ≤ T).
   // That is the thread time S_eff the capacity already charges it.
-  const waitExceeds = (limitMs: number) => {
-    if (fifoWaitMs >= limitMs) return 1;
-    if (randomWaitMs > 0)
-      return Math.exp(-(limitMs - fifoWaitMs) / randomWaitMs);
-    return 0;
-  };
-  const timedOutShare = waitExceeds(waitBudgetMs);
+  //
+  // Per path: a request on path k fails when its wait passes T − d_k, so
+  // the share is Σ_k p_k × P(wait > T − d_k); a path slower than T always
+  // fails. With one path of D this is P(wait > T − D).
+  const timedOutShare =
+    input.downstreamPaths === undefined
+      ? timeoutShare(fifoWaitMs, randomWaitMs, waitBudgetMs)
+      : input.downstreamPaths.reduce(
+          (sum, path) =>
+            sum +
+            path.share *
+              timeoutShare(fifoWaitMs, randomWaitMs, timeoutMs - path.ms),
+          0,
+        );
 
   const timedOutRate = outflowRate * timedOutShare;
   const droppedRate = dropped / dtSeconds;
@@ -341,6 +359,22 @@ export function serveQueue(input: QueueInput): QueueResult {
       waitBudgetMs,
     ),
   };
+}
+
+/**
+ * The share of requests whose wait passes `limitMs`, P(fifo + Exp(random) >
+ * limit): 1 when the FIFO backlog alone reaches it (or the limit is 0 or
+ * below, as for a downstream path slower than the timeout), else the
+ * exponential tail of the random part.
+ */
+export function timeoutShare(
+  fifoWaitMs: number,
+  randomWaitMs: number,
+  limitMs: number,
+): number {
+  if (fifoWaitMs >= limitMs) return 1;
+  if (randomWaitMs > 0) return Math.exp(-(limitMs - fifoWaitMs) / randomWaitMs);
+  return 0;
 }
 
 /**

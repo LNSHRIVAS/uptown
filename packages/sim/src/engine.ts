@@ -11,7 +11,9 @@ import {
   type Edge,
   type NodeInstance,
   type NodeMetrics,
+  type DownstreamPath,
   type RequestType,
+  type ResponsePath,
   type Sim,
   type SimConfig,
   type SimConfigInput,
@@ -22,9 +24,9 @@ import {
   type TrafficMix,
 } from "./types";
 import { createRng } from "./rng";
-import { serveQueue } from "./queue";
+import { serveQueue, timeoutShare } from "./queue";
 import { mixServiceTimeMs, serversOf } from "./service";
-import { callShares, carries, routeEdges, routeServed } from "./routing";
+import { callShares, carries, routeEdges, weightOf } from "./routing";
 import {
   addArrivals,
   expireBefore,
@@ -79,6 +81,23 @@ export function createSim(topology: Topology, config: SimConfigInput): Sim {
     responseMs: Object.freeze(
       Object.fromEntries(
         topology.nodes.map((n) => [n.id, n.spec.serviceTimeMs]),
+      ),
+    ),
+    responsePaths: Object.freeze(
+      Object.fromEntries(
+        topology.nodes.map((n) => {
+          const idle = Object.freeze([
+            Object.freeze({
+              share: 1,
+              ms: n.spec.serviceTimeMs,
+              outcome: "answered" as const,
+            }),
+          ]);
+          return [
+            n.id,
+            Object.freeze({ read: idle, write: idle, static: idle }),
+          ];
+        }),
       ),
     ),
   });
@@ -221,6 +240,11 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     }
   }
 
+  // What each node's callers told it this tick (see `tell` below).
+  const told = new Map<string, Told>(
+    topology.nodes.map((n) => [n.id, emptyTold()]),
+  );
+
   const dtSeconds = 1 / config.ticksPerSecond;
   const fromSeconds = sim.tick / config.ticksPerSecond;
   const toSeconds = tick / config.ticksPerSecond;
@@ -229,6 +253,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
   const abandoned: Record<string, TrafficMix> = {};
   const messageArrivals: Record<string, readonly ArrivalBucket[]> = {};
   const responseMs: Record<string, number> = {};
+  const responsePaths: Record<string, PathsByType> = {};
   const served = new Map<string, Served>();
   const done: PathLatency = { weight: 0, p50Sum: 0, p99Max: 0 };
   let errorRate = 0;
@@ -310,6 +335,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
       jobs[id] = result.backlog;
       messageArrivals[id] = result.buckets;
       responseMs[id] = result.metrics.responseMs;
+      responsePaths[id] = result.paths;
       errorRate += result.metrics.errorRate - result.metrics.jobErrorRate;
       costPerHour += result.metrics.costPerHour;
       jobTotals.enqueuedRate += result.metrics.enqueuedRate;
@@ -345,7 +371,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     // A down fail-open node (a cache) is bypassed: no work, no hits, its
     // callers go straight on to what is behind it.
     const bypassed = isDown(node) && node.spec.failOpen === true;
-    const { hits, shares, callMs, downstreamMs, forwardedWaitMs } = callTimes(
+    const calls = callTimes(
       sim,
       node,
       edges,
@@ -358,18 +384,19 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
             dtSeconds,
       ),
     );
+    const { shares, ways } = calls;
 
     const result = withUnroutableFailed(
       bypassed
-        ? serveBypassed(node, arrival, queued, edges, callMs, dtSeconds)
+        ? serveBypassed(node, arrival, queued, edges, calls, dtSeconds)
         : isDown(node)
           ? serveDownNode(node, arrival, queued, dtSeconds)
           : serveNode(
               node,
               arrival,
               queued,
-              downstreamMs,
-              forwardedWaitMs,
+              edges,
+              calls,
               waitingRoom.get(id) ?? node.spec.queueCapacity,
               dtSeconds,
             ),
@@ -380,21 +407,84 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     abandoned[id] = result.atNode.abandoned;
     messageArrivals[id] = Object.freeze([]);
     responseMs[id] = result.responseMs;
+    responsePaths[id] = compactByType(result.paths);
     errorRate += result.metrics.errorRate - result.metrics.jobErrorRate;
     jobTotals.errorRate += result.metrics.jobErrorRate;
     costPerHour += result.metrics.costPerHour;
+
+    // Which way each flow leaves. Per-path timeouts sort a node's requests
+    // by path: those bound for a slow one are likelier to time out (the
+    // node's `late` weights). And its callers' timeouts already did: of the
+    // requests its callers sent in time, the share bound to be answered
+    // here (a hit) can differ from its own hit rate, and it applies what
+    // they told it (`told`). Abandoned load goes by the node's own split.
+    const answeredGroup = mapMix(
+      (t) =>
+        ways.answered[t] +
+        edges.reduce((s, e, i) => (isSync(e) ? s : s + ways.perEdge[i]![t]), 0),
+    );
+    const heard = told.get(id);
+    const liveHint = mapMix((t) =>
+      hintedShare(
+        heard?.live[t],
+        arrival.live[t] + arrival.jobs[t],
+        answeredGroup[t],
+      ),
+    );
+    const goneHint = mapMix((t) =>
+      hintedShare(heard?.gone[t], arrival.abandoned[t], answeredGroup[t]),
+    );
+    const okWays = hintWays(
+      result.late?.ok ?? ways,
+      edges,
+      liveHint,
+      answeredGroup,
+    );
+    const lateWays = hintWays(
+      result.late?.timedOut ?? ways,
+      edges,
+      liveHint,
+      answeredGroup,
+    );
+    const goneWays = hintWays(ways, edges, goneHint, answeredGroup);
+    // Tells each sync edge's target what share of what it is sent is bound
+    // for one of its answered paths: as this node's timeouts sorted it, or
+    // else the target's own split.
+    const tell = (
+      i: number,
+      kind: keyof Told,
+      rates: TrafficMix,
+      sorted: readonly Partial<TrafficMix>[] | undefined,
+    ) => {
+      const edge = edges[i]!;
+      if (!isSync(edge)) return;
+      const target = told.get(edge.to);
+      if (target === undefined) return;
+      const targetPaths = pathsOf(sim, edge.to);
+      for (const t of REQUEST_TYPES) {
+        if (rates[t] <= 0) continue;
+        const share =
+          sorted?.[i]?.[t] ?? answeredShareOf(targetPaths[t], () => 1);
+        if (share === undefined) continue;
+        target[kind][t].answered += rates[t] * share;
+        target[kind][t].rate += rates[t];
+      }
+    };
 
     // Abandoned work goes on downstream as abandoned load: requests that
     // timed out here (the node still works on them and makes their calls),
     // and abandoned requests it served, along every edge, as for any
     // request. Abandoned work that ends here just stops.
-    const abandonedOut = [
-      routeServed(result.midCall, edges, hits).forwarded,
-      routeServed(result.abandonedOnward, edges, hits).forwarded,
-    ];
-    for (const forwarded of abandonedOut) {
-      for (const [to, rates] of forwarded) addTo(abandonedArrivals, to, rates);
-    }
+    const timedOut = splitFlow(result.midCall, lateWays);
+    const goneOn = splitFlow(result.abandonedOnward, goneWays);
+    timedOut.perEdge.forEach((rates, i) => {
+      addTo(abandonedArrivals, edges[i]!.to, rates);
+      tell(i, "gone", rates, result.late?.toldLate);
+    });
+    goneOn.perEdge.forEach((rates, i) => {
+      addTo(abandonedArrivals, edges[i]!.to, rates);
+      tell(i, "gone", rates, undefined);
+    });
 
     // The node's own part of the latency: its p50/p99 include the time spent
     // in sync calls, which the downstream nodes on the path add themselves.
@@ -406,12 +496,13 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     // Live requests: along a sync edge they go on, and the caller waits;
     // along an async edge the request is answered here and its work goes on
     // as a job. What no edge accepts (or a hit) is complete here.
-    const live = routeEdges(result.served, edges, hits);
+    const live = splitFlow(result.served, okWays);
     const enqueued = emptyMix();
     live.perEdge.forEach((rates, i) => {
       const edge = edges[i]!;
       if (isSync(edge)) {
         addTo(arrivals, edge.to, rates);
+        tell(i, "live", rates, result.late?.toldOk);
         const targetPaths = upstream.get(edge.to);
         if (targetPaths === undefined) return;
         for (const type of REQUEST_TYPES)
@@ -427,8 +518,11 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     }
 
     // Jobs go on along every edge as jobs; those that end here are done.
-    const job = routeEdges(result.jobsServed, edges, hits);
-    job.perEdge.forEach((rates, i) => addTo(jobArrivals, edges[i]!.to, rates));
+    const job = splitFlow(result.jobsServed, okWays);
+    job.perEdge.forEach((rates, i) => {
+      addTo(jobArrivals, edges[i]!.to, rates);
+      tell(i, "live", rates, result.late?.toldOk);
+    });
 
     const enqueuedRate = sumMix(enqueued);
     const jobCompletedRate = sumMix(job.completed);
@@ -480,6 +574,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     abandoned: Object.freeze(abandoned),
     messageArrivals: Object.freeze(messageArrivals),
     responseMs: Object.freeze(responseMs),
+    responsePaths: Object.freeze(responsePaths),
   });
   return Object.freeze({ sim: next, snapshot });
 }
@@ -542,43 +637,206 @@ const DEFAULT_CACHED_TYPES: readonly RequestType[] = Object.freeze(["read"]);
 
 /**
  * How long a node's requests wait on its sync calls, from the downstreams'
- * response times on the previous tick (the one-tick lag, CLAUDE.md), for
- * requests in the proportions of `mix`. A sync caller's slots are held for
- * D, up to its own timeout, when it gives up and frees the thread.
+ * response paths on the previous tick (the one-tick lag, CLAUDE.md), for
+ * requests in the proportions of `mix`. A request of type t either calls
+ * nothing (a hit, an async edge, a type no edge takes: 0 ms) or goes along
+ * a sync edge e (share f_e,t = (1 − h_t) × w_e / W_t) and then takes one of
+ * the target's paths for t. A sync caller's slots are held on each path
+ * for its time, up to its own timeout, when it gives up and frees the
+ * thread: D = Σ_k p_k × min(d_k, T).
  * Cache-aside (spec.aside): the node's own work ends with the lookup; what
  * it forwards is really its caller's own call, so it holds none of its
- * slots (D = 0) and the wait goes into the R its callers see instead.
+ * slots (D = 0) and the wait, uncapped, goes into the R its callers see.
  */
 function callTimes(
   sim: Sim,
   node: NodeInstance,
   edges: readonly Edge[],
   mix: TrafficMix,
-): {
-  hits: Partial<TrafficMix>;
-  shares: number[];
-  callMs: number;
-  downstreamMs: number;
-  forwardedWaitMs: number;
-} {
+): Calls {
   // Outcome routing: the share of each type the node answers itself (a
   // cache's hits). Those complete here and call nothing downstream.
   const hits = isDown(node) ? NO_HITS : answeredHere(node);
   const shares = callShares(mix, edges, hits);
-  const syncCallMs = edges.reduce(
-    (sum, edge, i) =>
-      isSync(edge) ? sum + shares[i]! * (sim.responseMs[edge.to] ?? 0) : sum,
+  const ways = waysOut(edges, hits);
+  const edgePaths = edges.map((edge) =>
+    isSync(edge) ? pathsOf(sim, edge.to) : NO_CALL_BY_TYPE,
+  );
+  // By type: no call, or each sync edge's target's paths for that type.
+  const pathsByType = mapPaths((t) => [
+    { share: ways.answered[t], ms: 0 },
+    ...edges.flatMap((edge, i) =>
+      isSync(edge)
+        ? edgePaths[i]![t].map((p) => ({
+            share: ways.perEdge[i]![t] * p.share,
+            ms: p.ms,
+          }))
+        : [],
+    ),
+  ]);
+  const total = sumMix(mix);
+  const paths: DownstreamPath[] =
+    total > 0
+      ? REQUEST_TYPES.flatMap((t) =>
+          pathsByType[t].map((p) => ({
+            share: (mix[t] / total) * p.share,
+            ms: p.ms,
+          })),
+        )
+      : [{ share: 1, ms: 0 }];
+  const aside = node.spec.aside === true;
+  const timeout = node.spec.timeoutMs;
+  const callMs = paths.reduce(
+    (sum, p) => sum + p.share * (aside ? p.ms : Math.min(timeout, p.ms)),
     0,
   );
-  const aside = node.spec.aside === true;
-  const callMs = aside ? syncCallMs : Math.min(node.spec.timeoutMs, syncCallMs);
   return {
     hits,
     shares,
+    ways,
+    paths,
+    pathsByType,
+    edgePaths,
     callMs,
     downstreamMs: isDown(node) || aside ? 0 : callMs,
     forwardedWaitMs: aside && !isDown(node) ? callMs : 0,
   };
+}
+
+/** A node's sync calls this tick, from callTimes. */
+interface Calls {
+  readonly hits: Partial<TrafficMix>;
+  /** Share of the node's requests calling each edge (callShares). */
+  readonly shares: number[];
+  /** How each type splits between answered here and each edge. */
+  readonly ways: Ways;
+  /** The ways a request goes below this node, over the mix, with their times (uncapped). */
+  readonly paths: readonly DownstreamPath[];
+  /** The same by type: each type's shares sum to 1. */
+  readonly pathsByType: Readonly<
+    Record<RequestType, readonly DownstreamPath[]>
+  >;
+  /** Each edge's target's response paths, by type (one 0 ms path for an async edge). */
+  readonly edgePaths: readonly PathsByType[];
+  /** Mean time in calls: capped per path at the timeout, except for cache-aside. */
+  readonly callMs: number;
+  /** D: what holds the node's threads (0 for cache-aside and down nodes). */
+  readonly downstreamMs: number;
+  /** A cache-aside node's forwarded wait, which its callers spend. */
+  readonly forwardedWaitMs: number;
+}
+
+type PathsByType = Readonly<Record<RequestType, readonly ResponsePath[]>>;
+
+/**
+ * How each request type leaves a node: the share it answers itself (its
+ * hits, or all of a type no edge takes) and the share along each edge, by
+ * weight (the split routeEdges makes). Per type they sum to 1.
+ */
+interface Ways {
+  readonly answered: TrafficMix;
+  readonly perEdge: readonly TrafficMix[];
+}
+
+function waysOut(edges: readonly Edge[], hits: Partial<TrafficMix>): Ways {
+  const accepting = mapMix((t) =>
+    edges.reduce((sum, e) => (carries(e, t) ? sum + weightOf(e) : sum), 0),
+  );
+  const answered = mapMix((t) => (accepting[t] > 0 ? (hits[t] ?? 0) : 1));
+  return {
+    answered,
+    perEdge: edges.map((e) =>
+      mapMix((t) =>
+        carries(e, t) && accepting[t] > 0
+          ? ((1 - answered[t]) * weightOf(e)) / accepting[t]
+          : 0,
+      ),
+    ),
+  };
+}
+
+const NO_CALL: readonly ResponsePath[] = Object.freeze([
+  Object.freeze({ share: 1, ms: 0, outcome: "answered" as const }),
+]);
+const NO_CALL_BY_TYPE: PathsByType = Object.freeze({
+  read: NO_CALL,
+  write: NO_CALL,
+  static: NO_CALL,
+});
+
+/** A node's response paths from the last tick (its mean as one path if it has none). */
+function pathsOf(sim: Sim, id: string): PathsByType {
+  const known = sim.responsePaths[id];
+  if (known !== undefined) return known;
+  const one = [
+    { share: 1, ms: sim.responseMs[id] ?? 0, outcome: "answered" as const },
+  ];
+  return { read: one, write: one, static: one };
+}
+
+function mapPaths<P>(f: (type: RequestType) => P[]): Record<RequestType, P[]> {
+  return { read: f("read"), write: f("write"), static: f("static") };
+}
+
+/**
+ * Merges paths of the same outcome and time and drops empty ones, then
+ * merges the two of the same outcome closest in time until at most
+ * maxResponsePaths are left. Merging is share-weighted, so the mean
+ * (responseMs) is kept.
+ */
+function compactPaths(paths: readonly ResponsePath[]): readonly ResponsePath[] {
+  const sorted = paths
+    .filter((p) => p.share > 0)
+    .map((p) => ({ ...p }))
+    .sort((a, b) =>
+      a.outcome === b.outcome ? a.ms - b.ms : a.outcome < b.outcome ? -1 : 1,
+    );
+  const merged: {
+    share: number;
+    ms: number;
+    outcome: ResponsePath["outcome"];
+  }[] = [];
+  for (const p of sorted) {
+    const last = merged.at(-1);
+    if (last !== undefined && last.outcome === p.outcome && last.ms === p.ms)
+      last.share += p.share;
+    else merged.push(p);
+  }
+  const max = Math.max(
+    Object.keys(OUTCOMES).length,
+    simDefaults.maxResponsePaths.value,
+  );
+  while (merged.length > max) {
+    let k = -1;
+    for (let i = 0; i < merged.length - 1; i++) {
+      if (merged[i]!.outcome !== merged[i + 1]!.outcome) continue;
+      const gap = merged[i + 1]!.ms - merged[i]!.ms;
+      if (k < 0 || gap < merged[k + 1]!.ms - merged[k]!.ms) k = i;
+    }
+    if (k < 0) break;
+    const a = merged[k]!;
+    const b = merged[k + 1]!;
+    const share = a.share + b.share;
+    merged.splice(k, 2, {
+      share,
+      ms: (a.share * a.ms + b.share * b.ms) / share,
+      outcome: a.outcome,
+    });
+  }
+  if (merged.length === 0) return NO_CALL;
+  return Object.freeze(merged.map((p) => Object.freeze(p)));
+}
+
+const OUTCOMES: Readonly<Record<ResponsePath["outcome"], true>> = {
+  answered: true,
+  forwarded: true,
+  refused: true,
+};
+
+function compactByType(
+  paths: Record<RequestType, ResponsePath[]>,
+): PathsByType {
+  return Object.freeze(mapPaths((t) => [...compactPaths(paths[t])]));
 }
 
 /**
@@ -647,6 +905,8 @@ function serveBroker(
   delivered: TrafficMix[];
   backlog: TrafficMix;
   buckets: readonly ArrivalBucket[];
+  /** How a sync call to the broker went: accepted in S, or refused at once. */
+  paths: PathsByType;
 } {
   const { spec } = node;
   const { dtSeconds, fromSeconds, toSeconds } = time;
@@ -728,6 +988,18 @@ function serveBroker(
     delivered,
     backlog: Object.freeze(mix),
     buckets: left > 0 ? kept : Object.freeze([]),
+    paths: Object.freeze(
+      mapPaths(() => [
+        ...compactPaths([
+          {
+            share: down ? 0 : keep,
+            ms: spec.serviceTimeMs,
+            outcome: "answered",
+          },
+          { share: down ? 1 : refusedShare, ms: 0, outcome: "refused" },
+        ]),
+      ]),
+    ),
     metrics: Object.freeze({
       nodeId: node.id,
       down,
@@ -880,6 +1152,7 @@ function serveDownNode(
     abandonedOnward: emptyMix(),
     atNode: { live: empty, jobs: empty, abandoned: empty },
     responseMs: 0,
+    paths: mapPaths(() => [{ share: 1, ms: 0, outcome: "refused" }]),
     metrics: Object.freeze({
       nodeId: node.id,
       down: isDown(node),
@@ -919,9 +1192,12 @@ function serveBypassed(
   arrival: Flows,
   queued: Flows,
   edges: readonly Edge[],
-  downstreamMs: number,
+  calls: Calls,
   dtSeconds: number,
 ): NodeResult {
+  const downstreamMs = calls.callMs;
+  const timeout = node.spec.timeoutMs;
+  const aside = node.spec.aside === true;
   const empty = Object.freeze(emptyMix());
   const routable = (t: RequestType) => edges.some((e) => carries(e, t));
   const passing = (key: keyof Flows) =>
@@ -944,6 +1220,24 @@ function serveBypassed(
     abandonedOnward: passing("abandoned"),
     atNode: { live: empty, jobs: empty, abandoned: empty },
     responseMs: downstreamMs,
+    // Its callers wait on the paths behind it, as if it were not there.
+    // Types it can send nowhere fail at once.
+    paths: mapPaths((t): ResponsePath[] => [
+      ...(routable(t)
+        ? []
+        : [{ share: 1, ms: 0, outcome: "refused" as const }]),
+      ...edges.flatMap((e, i) =>
+        isSync(e)
+          ? (calls.edgePaths[i] ?? NO_CALL_BY_TYPE)[t].map(
+              (p): ResponsePath => ({
+                share: calls.ways.perEdge[i]![t] * p.share,
+                ms: aside ? p.ms : Math.min(timeout, p.ms),
+                outcome: "forwarded",
+              }),
+            )
+          : [],
+      ),
+    ]),
     metrics: Object.freeze({
       nodeId: node.id,
       down: true,
@@ -1015,8 +1309,8 @@ function serveNode(
   node: NodeInstance,
   arrival: Flows,
   queued: Flows,
-  downstreamMs: number,
-  forwardedWaitMs: number,
+  edges: readonly Edge[],
+  calls: Calls,
   queueCapacity: number,
   dtSeconds: number,
 ): {
@@ -1035,8 +1329,20 @@ function serveNode(
   abandonedOnward: TrafficMix;
   atNode: Flows;
   responseMs: number;
+  /** How a sync call to this node went, by type (see Sim.responsePaths). */
+  paths: Record<RequestType, ResponsePath[]>;
+  /**
+   * Per-path timeouts make the outcome depend on the way out: requests
+   * bound for a slow path time out more. How those served in time (`ok`:
+   * served, jobsServed) and those that timed out (midCall) leave, as
+   * weights by type, with what each sync edge's target is told about them
+   * (Late). Undefined: the node's ways out as they are.
+   */
+  late?: Late;
 } {
   const { spec } = node;
+  const { downstreamMs, forwardedWaitMs, ways } = calls;
+  const aside = spec.aside === true;
   const arrivalRate =
     sumMix(arrival.live) + sumMix(arrival.jobs) + sumMix(arrival.abandoned);
   const waiting = (flow: keyof Flows) =>
@@ -1056,6 +1362,9 @@ function serveNode(
     servers: serversOf(node),
     serviceTimeMs,
     downstreamMs,
+    // A cache-aside node holds none of the calls behind it, so its own
+    // timeout covers its lookup alone.
+    downstreamPaths: aside ? undefined : calls.paths,
     queueCapacity,
     timeoutMs: spec.timeoutMs,
     dropStale: spec.dropStaleRequests === true,
@@ -1076,6 +1385,44 @@ function serveNode(
   const jobFraction = fraction(job, 0);
   const goneFraction = fraction(gone, 0);
 
+  // Per-path timeouts: the share of requests leaving now that time out, by
+  // way out and type. A request answered here or sent along an async edge
+  // waits on no call, so it fails when its wait passes T; one sent along a
+  // sync edge fails when its wait passes T − d on the target's path it
+  // takes (a path slower than T always fails). Cache-aside: no call holds
+  // the node, so every way out is like the first.
+  const exceeds = (callMs: number) =>
+    timeoutShare(q.fifoWaitMs, q.randomWaitMs, spec.timeoutMs - callMs);
+  const lateHere = exceeds(0);
+  const holds = (edge: Edge) => !aside && isSync(edge);
+  const lateOf = (p: DownstreamPath) => exceeds(p.ms);
+  const lateOnEdge = edges.map((edge, i) =>
+    mapMix((t) =>
+      holds(edge)
+        ? (calls.edgePaths[i] ?? NO_CALL_BY_TYPE)[t].reduce(
+            (sum, p) => sum + p.share * lateOf(p),
+            0,
+          )
+        : lateHere,
+    ),
+  );
+  const late = mapMix(
+    (t) =>
+      ways.answered[t] * lateHere +
+      edges.reduce(
+        (sum, _, i) => sum + ways.perEdge[i]![t] * lateOnEdge[i]![t],
+        0,
+      ),
+  );
+  const outflowRate = q.servedRate + q.timedOutRate;
+  const served = mapMix((t) => outflowRate * liveShare(t) * (1 - late[t]));
+  const jobsServed = mapMix((t) => outflowRate * jobShare(t) * (1 - late[t]));
+  const timedOutLive = mapMix((t) => outflowRate * liveShare(t) * late[t]);
+  const timedOutJobs = mapMix((t) => outflowRate * jobShare(t) * late[t]);
+  // Of the drops, each class's share alike.
+  const droppedLive = q.droppedRate * liveFraction;
+  const droppedJobs = q.droppedRate * jobFraction;
+
   // What a sync call here costs its caller. Drops are rejected at once (a
   // simplification: CLAUDE.md); the rest hold the caller for S_eff plus the
   // mean wait, which the timeout caps. A cache-aside node adds the wait on
@@ -1083,35 +1430,95 @@ function serveNode(
   // its own call behind it; this node's timeout does not cap that.
   const dropShare =
     arrivalRate > 0 ? Math.min(1, q.droppedRate / arrivalRate) : 0;
+  const ownMs = serviceTimeMs + Math.min(q.waitMs, spec.timeoutMs);
   const responseMs =
     (1 - dropShare) *
     (q.effectiveServiceMs +
       Math.min(q.waitMs, spec.timeoutMs) +
       forwardedWaitMs);
+  // The same by type and path: the drops at 0, answered here (or along an
+  // async edge) in its own time, or forwarded: its own time plus each path
+  // of the target's (capped at the timeout for a sync caller, which gives
+  // up then; uncapped for cache-aside, whose caller waits on it).
+  const paths = mapPaths((t): ResponsePath[] => {
+    const up = 1 - dropShare;
+    const answeredShare =
+      ways.answered[t] +
+      edges.reduce(
+        (sum, e, i) => (isSync(e) ? sum : sum + ways.perEdge[i]![t]),
+        0,
+      );
+    return [
+      { share: dropShare, ms: 0, outcome: "refused" },
+      { share: up * answeredShare, ms: ownMs, outcome: "answered" },
+      ...edges.flatMap((e, i) =>
+        isSync(e)
+          ? (calls.edgePaths[i] ?? NO_CALL_BY_TYPE)[t].map(
+              (p): ResponsePath => ({
+                share: up * ways.perEdge[i]![t] * p.share,
+                ms: ownMs + (aside ? p.ms : Math.min(spec.timeoutMs, p.ms)),
+                outcome: "forwarded",
+              }),
+            )
+          : [],
+      ),
+    ];
+  });
+
+  // Does any way out time out differently from the rest?
+  const uniform = lateOnEdge.every((m) =>
+    REQUEST_TYPES.every((t) => m[t] === lateHere),
+  );
+  // What each target is told: of the requests sent to it in time (and of
+  // those that timed out here), the share that took one of its answered
+  // paths rather than one it forwarded. A hit is likelier in time than a
+  // miss stuck behind a slow database.
+  const toldOk = edges.map((e, i) =>
+    mapOptional((t) =>
+      holds(e)
+        ? answeredShareOf(calls.edgePaths[i]![t], (p) => 1 - lateOf(p))
+        : undefined,
+    ),
+  );
+  const toldLate = edges.map((e, i) =>
+    mapOptional((t) =>
+      holds(e) ? answeredShareOf(calls.edgePaths[i]![t], lateOf) : undefined,
+    ),
+  );
 
   return {
-    served: mapMix((t) => q.servedRate * liveShare(t)),
-    jobsServed: mapMix((t) => q.servedRate * jobShare(t)),
-    midCall: mapMix(
-      (t) => q.abandonedRate * (liveShare(t) + jobShare(t) + goneShare(t)),
-    ),
-    abandonedOnward: mapMix((t) => q.servedRate * goneShare(t)),
+    served,
+    jobsServed,
+    midCall: mapMix((t) => timedOutLive[t] + timedOutJobs[t]),
+    // Abandoned work all goes on, by the node's own split: nobody waits for
+    // it, so timing out again changes nothing.
+    abandonedOnward: mapMix((t) => outflowRate * goneShare(t)),
     atNode: {
       live: Object.freeze(mapMix((t) => q.inSystem * liveShare(t))),
       jobs: Object.freeze(mapMix((t) => q.inSystem * jobShare(t))),
       abandoned: Object.freeze(mapMix((t) => q.inSystem * goneShare(t))),
     },
     responseMs,
+    paths,
+    late: uniform
+      ? undefined
+      : {
+          ok: weighWays(ways, lateHere, lateOnEdge, (x) => 1 - x),
+          timedOut: weighWays(ways, lateHere, lateOnEdge, (x) => x),
+          toldOk,
+          toldLate,
+        },
     metrics: Object.freeze({
       nodeId: node.id,
       down: isDown(node),
       arrivalRate,
-      servedRate: q.servedRate * (liveFraction + jobFraction),
-      errorRate: q.errorRate * (liveFraction + jobFraction),
-      jobErrorRate: q.errorRate * jobFraction,
+      servedRate: sumMix(served) + sumMix(jobsServed),
+      errorRate:
+        droppedLive + droppedJobs + sumMix(timedOutLive) + sumMix(timedOutJobs),
+      jobErrorRate: droppedJobs + sumMix(timedOutJobs),
       oldestMessageAgeMs: 0,
       // Work the servers did for requests nobody is waiting for.
-      wastedRate: (q.servedRate + q.timedOutRate) * goneFraction,
+      wastedRate: outflowRate * goneFraction,
       utilization: q.utilization,
       queueDepth: q.queueDepth,
       p50Ms: q.p50Ms,
@@ -1123,6 +1530,145 @@ function serveNode(
       inCall: q.inCall,
     }),
   };
+}
+
+/**
+ * How a node's requests leave once its per-path timeouts have sorted them
+ * (see serveNode): the ways out re-weighted for those in time and those
+ * late, and per sync edge and type, the answered share its target is told
+ * (undefined: nothing to tell, the target's own split stands).
+ */
+interface Late {
+  readonly ok: Ways;
+  readonly timedOut: Ways;
+  readonly toldOk: readonly Partial<TrafficMix>[];
+  readonly toldLate: readonly Partial<TrafficMix>[];
+}
+
+/** The ways out, each weighted by keep(its late share). Not normalized. */
+function weighWays(
+  ways: Ways,
+  lateHere: number,
+  lateOnEdge: readonly TrafficMix[],
+  keep: (lateShare: number) => number,
+): Ways {
+  return {
+    answered: mapMix((t) => ways.answered[t] * keep(lateHere)),
+    perEdge: ways.perEdge.map((w, i) =>
+      mapMix((t) => w[t] * keep(lateOnEdge[i]![t])),
+    ),
+  };
+}
+
+function mapOptional(
+  f: (type: RequestType) => number | undefined,
+): Partial<TrafficMix> {
+  const out: Partial<Record<RequestType, number>> = {};
+  for (const t of REQUEST_TYPES) {
+    const v = f(t);
+    if (v !== undefined) out[t] = v;
+  }
+  return out;
+}
+
+/** What a node's callers told it, by kind of flow and type (see step). */
+interface Told {
+  readonly live: Record<RequestType, { answered: number; rate: number }>;
+  readonly gone: Record<RequestType, { answered: number; rate: number }>;
+}
+
+function emptyTold(): Told {
+  const one = () => ({ answered: 0, rate: 0 });
+  return {
+    live: { read: one(), write: one(), static: one() },
+    gone: { read: one(), write: one(), static: one() },
+  };
+}
+
+/**
+ * The share of a type's arrivals bound to be answered at the node: what
+ * its callers told it for the part they sent, and the node's own split
+ * (`own`) for the rest (traffic from outside, jobs from a broker).
+ */
+function hintedShare(
+  heard: { answered: number; rate: number } | undefined,
+  arrivalRate: number,
+  own: number,
+): number {
+  if (heard === undefined || heard.rate <= 0) return own;
+  const all = Math.max(arrivalRate, heard.rate);
+  const share = (heard.answered + (all - heard.rate) * own) / all;
+  return Math.min(1, Math.max(0, share));
+}
+
+/**
+ * The ways out with the answered group (answered here, or along an async
+ * edge) scaled to `answered` and the sync edges to the rest, by type.
+ */
+function hintWays(
+  ways: Ways,
+  edges: readonly Edge[],
+  answered: TrafficMix,
+  own: TrafficMix,
+): Ways {
+  const scale = mapMix((t) =>
+    own[t] > 0 && own[t] < 1 ? answered[t] / own[t] : 1,
+  );
+  const rest = mapMix((t) =>
+    own[t] > 0 && own[t] < 1 ? (1 - answered[t]) / (1 - own[t]) : 1,
+  );
+  return {
+    answered: mapMix((t) => ways.answered[t] * scale[t]),
+    perEdge: ways.perEdge.map((w, i) =>
+      mapMix((t) => w[t] * (isSync(edges[i]!) ? rest[t] : scale[t])),
+    ),
+  };
+}
+
+/** Splits rates by type over the ways out, by weight: what completes here and what each edge carries. */
+function splitFlow(
+  rates: TrafficMix,
+  ways: Ways,
+): {
+  completed: Record<RequestType, number>;
+  perEdge: Record<RequestType, number>[];
+} {
+  const completed = emptyMix();
+  const perEdge = ways.perEdge.map(() => emptyMix());
+  for (const t of REQUEST_TYPES) {
+    const rate = rates[t];
+    if (rate === 0) continue;
+    const total = ways.answered[t] + ways.perEdge.reduce((s, w) => s + w[t], 0);
+    if (total <= 0) {
+      completed[t] += rate;
+      continue;
+    }
+    completed[t] += (rate * ways.answered[t]) / total;
+    ways.perEdge.forEach((w, i) => {
+      perEdge[i]![t] += (rate * w[t]) / total;
+    });
+  }
+  return { completed, perEdge };
+}
+
+/**
+ * Of a node's paths for one type, weighted by `weight`, the share that it
+ * answered itself rather than forwarded (refused paths left out).
+ * Undefined when there are none.
+ */
+function answeredShareOf(
+  paths: readonly ResponsePath[],
+  weight: (p: ResponsePath) => number,
+): number | undefined {
+  let answered = 0;
+  let all = 0;
+  for (const p of paths) {
+    if (p.outcome === "refused") continue;
+    const w = p.share * weight(p);
+    all += w;
+    if (p.outcome === "answered") answered += w;
+  }
+  return all > 0 ? answered / all : undefined;
 }
 
 function sumMix(mix: TrafficMix): number {
