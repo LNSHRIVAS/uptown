@@ -204,6 +204,28 @@ describe("player actions", () => {
     expect(controller.getActionLog()).toHaveLength(3);
   });
 
+  it("a cache's hit rate shows in its node state, with its sourced range, and can be set", () => {
+    const { controller } = harness();
+    controller.loadScenario("cache-down");
+    const cache = () => controller.frame().nodes.find((n) => n.id === "cache")!;
+    // components/cache.json: 93% by default, 81%–99% in its source.
+    expect(cache()).toMatchObject({
+      hitRate: 0.93,
+      hitRateRange: { min: 0.81, max: 0.99 },
+      cachedTypes: ["read"],
+      failOpen: true,
+      aside: true,
+    });
+    expect(controller.frame().nodes.find((n) => n.id === "db")!.hitRate).toBe(
+      null,
+    );
+    controller.act({ kind: "setHitRate", node: "cache", hitRate: 0.5 });
+    expect(cache().hitRate).toBe(0.5);
+    expect(() =>
+      controller.act({ kind: "setHitRate", node: "cache", hitRate: 2 }),
+    ).toThrow();
+  });
+
   it("replaying the log gives exactly the snapshots of the live session", () => {
     const { controller, frames, advance } = harness();
     controller.loadScenario("cache-down");
@@ -214,6 +236,7 @@ describe("player actions", () => {
     advance(3_000);
     controller.act({ kind: "setDown", node: "cache", down: true });
     controller.act({ kind: "setDropStale", node: "app3", dropStale: true });
+    controller.act({ kind: "setHitRate", node: "cache", hitRate: 0.6 });
     advance(4_000);
     controller.pause();
     const live = new Map(
@@ -229,6 +252,56 @@ describe("player actions", () => {
     for (const [tick, snapshot] of live) {
       expect(replayed[tick - 1]).toEqual(snapshot);
     }
+  });
+});
+
+describe("history and scripted events", () => {
+  it("frames carry one sample per simulated second, the last 60", () => {
+    const { controller } = harness();
+    controller.loadScenario("cache-down");
+    for (let i = 0; i < 25; i++) controller.step();
+    expect(controller.frame().history.map((h) => h.timeSeconds)).toEqual([
+      1, 2,
+    ]);
+    for (let i = 0; i < 700; i++) controller.step();
+    const history = controller.frame().history;
+    expect(history).toHaveLength(60);
+    expect(history.at(-1)!.timeSeconds).toBe(72);
+    expect(Object.keys(history[0]!.nodes)).toContain("db");
+    controller.restart();
+    expect(controller.frame().history).toEqual([]);
+  });
+
+  it("without scripted events, the scenario's outage never happens, across restarts", () => {
+    const { controller } = harness();
+    // database-cascade-cache-down.json takes the cache down by an event.
+    const cacheDown = () =>
+      controller.frame().snapshot!.nodes.find((n) => n.nodeId === "cache")!
+        .down;
+    const ticks =
+      10 *
+      controller.listScenarios().find((s) => s.id === "cache-down")!
+        .durationSeconds;
+    expect(
+      controller.listScenarios().find((s) => s.id === "cache-down")!.eventCount,
+    ).toBeGreaterThan(0);
+    const anyDown = () => {
+      let seen = false;
+      for (let i = 0; i < ticks; i++) {
+        controller.step();
+        seen ||= cacheDown();
+      }
+      return seen;
+    };
+    controller.loadScenario("cache-down");
+    expect(controller.frame().scriptedEvents).toBe(true);
+    expect(anyDown()).toBe(true);
+    controller.loadScenario("cache-down", { scriptedEvents: false });
+    expect(controller.frame().scriptedEvents).toBe(false);
+    expect(anyDown()).toBe(false);
+    controller.restart();
+    expect(controller.frame().scriptedEvents).toBe(false);
+    expect(anyDown()).toBe(false);
   });
 });
 
