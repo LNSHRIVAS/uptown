@@ -512,13 +512,58 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   rate slider over the range its component's content cites. Thresholds
   are in `theme.ts` (`insight`). `missing-index-player.test.ts` checks
   the player's fix: events off, Add index at 100 s, recovered by 160 s.
-- **Layout**: the scene fills the window; the brand and the system HUD
-  (`ui/Hud.tsx`, success rate, p50/p99 or "—", cost per month, rolling
-  with `ui/hud.ts`) float over it; the controls are a side panel, docked
-  beside the scene on wide windows and sliding over it (closed at first)
-  on narrow ones. The engineer panel docks on the left the same way (a
-  sheet above the HUD on narrow windows); the camera scales its zoom
-  with the canvas, so the floor stays in view.
+- **Town view** (`src/scene/town/`, the default view): the bakery
+  district, a miniature on a cream plinth. `townLayout.ts` is the tile grid
+  (12 × 10, one Kenney tile per cell): streets, 10 houses, the park, the
+  square with its fountain, the bakery and the data center at the east
+  edge, plus each house's sidewalk route to each service's door and the
+  crowd's slots (a line along the sidewalk, then a cluster). Ground tiles
+  and trees are Kenney's CC0 models (`public/models/town.glb`, built by
+  `pnpm --filter @uptown/game assets` from `assets/`, meshopt, budget
+  checked), instanced per model and colour-graded warmer in the shader;
+  cottages (`cottages.ts`), the bakery's dressing, the data center
+  building and the citizens are built in code. Look and knobs in
+  `townTheme.ts` (palette cream, sage, terracotta, sky blue; red only for
+  problems). A **service** is a scenario entry node; `assignServices`
+  gives the entries to the town's service buildings in order (the first
+  is the bakery). Pure, tested mappings in `townVisuals.ts`, per service:
+  `serviceStats` (from the entry node: λ, R, failures here and below;
+  p50/p99 are the system's when it is the only service, else the
+  entry's), `waitingCitizens` = λ × R (Little's law), `crowdSize` (those
+  past `crowd.inside`, log-scaled, capped by quality), `walkerRate`
+  (offered req/s → citizens per wall second, log-scaled), `loadingShare`
+  (p50, and p99 at half weight → share of the crowd with a loading
+  bubble), `visitOutcome` (error share → storm cloud and turn back),
+  `successIcon` (heart under 800 ms p99, else a check) and
+  `dataCenterLook` (busiest node's heat in the windows; a red roof light
+  pulsing while any node is overloaded). `citizens.ts` is the cosmetic
+  walker sample, a pure step with its own hash (never fed back to the
+  sim): walkers set out at the walker rate, decide at the crowd's tail
+  (join it, or turn back under a cloud), and successes walk out of the
+  door at the same rate × (1 − errors). `missing-index-town.test.ts`
+  checks it on the real run: calm at 10 s, a full crowd with bubbles and
+  clouds at 100 s, melting after Add index. Tilt-shift is a two-pass
+  shader on three's own EffectComposer (`TiltShift.tsx`). Quality
+  (`store.quality`): low draws fewer citizens, no tilt-shift, basic
+  shadows at DPR 1. `prefers-reduced-motion`: no bob or sway, a steady
+  roof light, instant camera moves.
+- **Zoom into the data center**: clicking the building sets
+  `view: "entering"`; the town camera eases to it (`transition.ts`,
+  geometric zoom) while its roof lifts away, then the data center view
+  fades in over it (`view: "datacenter"`, the town canvas stops
+  drawing). "Back to town" (`leaving`) fades it out and eases back; the
+  engineer panel closes. The building's floor is the data center view's
+  floor colour, so the zoom lands on the same floor.
+- **Layout**: the scene always fills the window; the brand and the system
+  HUD (`ui/Hud.tsx`, success rate, p50/p99 or "—", cost per month,
+  rolling with `ui/hud.ts`) float over it, and the controls panel and
+  the engineer panel float over the scene (collapsed at first) and never
+  squeeze it (a sheet above the HUD on narrow windows). The scenario
+  description shows its first sentence with "more" (`ui/description.ts`).
+  Opening state: missing-index in the town, scripted events off, playing,
+  with the hint "The bakery's website is slow. Look inside the data
+  center." A narrow window starts closer in, on the bakery and the data
+  center.
 
 ## Known issues
 
@@ -557,10 +602,11 @@ see latency when nothing succeeds.)
 - `pnpm --filter @uptown/sim scenario <file> [file ...]` — run scenarios headless, one after another, and print metrics
 - `pnpm --filter @uptown/sim bench` — ms per tick for every scenario and a generated 40-node town
 - `pnpm --filter @uptown/game dev` / `build` — run or build the app
+- `pnpm --filter @uptown/game assets` — rebuild `public/models/town.glb` from the committed Kenney sources
 
 ## Current milestone
 
-Milestone 3: data center view. `packages/game` has the worker, controls, a
-text readout, a system HUD and the isometric data center (blocks, cables,
-down state), animated from interpolated snapshots: heat, queues, traffic,
-errors and broker backlogs. See README roadmap.
+Milestone 4: town view. `packages/game` opens on the bakery district (the
+town view, a first vertical slice); clicking the data center zooms into the
+isometric data center of Milestone 3 (blocks, cables, heat, queues, traffic,
+errors, broker backlogs, engineer panel). See README roadmap.

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { send, useUi } from "../store";
+import { splitDescription } from "./description";
 
 export function ScenarioPicker() {
   const scenarios = useUi((s) => s.scenarios);
@@ -42,8 +44,33 @@ export function ScenarioPicker() {
         </label>
       )}
       {current !== undefined && current.description !== "" && (
-        <p className="description">{current.description}</p>
+        <Description key={current.id} text={current.description} />
       )}
     </div>
+  );
+}
+
+/** The scenario's first sentence, with "more" for the rest. */
+function Description({ text }: { readonly text: string }) {
+  const [open, setOpen] = useState(false);
+  const { first, rest } = splitDescription(text);
+  return (
+    <p className="description">
+      {first}
+      {rest !== "" && open && <> {rest}</>}
+      {rest !== "" && (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="more"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "less" : "more"}
+          </button>
+        </>
+      )}
+    </p>
   );
 }

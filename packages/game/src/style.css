@@ -9,17 +9,131 @@ body {
 .app {
   --panel-width: min(22rem, 100vw - 3rem);
   --engineer-width: min(23rem, 100vw - 2rem);
-  /* What the docked panels take from the scene on wide windows. */
-  --left-dock: 0px;
-  --right-dock: 0px;
   position: fixed;
   inset: 0;
   overflow: hidden;
 }
-/* The scene is the main view: the whole window, under everything else. */
+/* The scene is the main view: the whole window, under everything else.
+   The panels float over it and never squeeze it. */
 .canvas {
   position: absolute;
   inset: 0;
+  background: linear-gradient(#cfe6f3, #f6eedb);
+}
+.dc-layer {
+  position: absolute;
+  inset: 0;
+  animation: dc-fade-in 380ms ease both;
+  transition: opacity 380ms ease;
+}
+.dc-layer[data-leaving="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes dc-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dc-layer {
+    animation: none;
+    transition: none;
+  }
+}
+/* Labels over the bakery and the data center in the town. */
+.town-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 200ms ease;
+}
+.town-labels[data-hidden="true"] {
+  opacity: 0;
+}
+.town-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(255, 253, 246, 0.92);
+  border: 1px solid #d8d2c2;
+  box-shadow: 0 2px 6px rgba(40, 60, 50, 0.12);
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: #2b3a31;
+  white-space: nowrap;
+}
+.town-label small {
+  font-size: 0.66rem;
+  font-weight: 500;
+  color: #5b6b62;
+}
+/* The opening hint, under the brand. */
+.hint {
+  position: absolute;
+  top: 3.6rem;
+  left: 0.8rem;
+  max-width: min(21rem, 100vw - 1.6rem);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  background: rgba(255, 253, 246, 0.95);
+  border-left: 4px solid #d27f5a;
+  box-shadow: 0 6px 22px rgba(40, 60, 50, 0.16);
+  font-size: 0.92rem;
+  line-height: 1.35;
+}
+.hint button {
+  border: none;
+  background: none;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  color: #5b6b62;
+  padding: 0;
+}
+.back-to-town {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: 0.5rem 1.1rem;
+  border-radius: 999px;
+  border: 1px solid #3b7d5b;
+  background: #3b7d5b;
+  color: white;
+  font: inherit;
+  font-weight: 650;
+  box-shadow: 0 6px 18px rgba(40, 60, 50, 0.2);
+  cursor: pointer;
+}
+.description .more {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: #3b7d5b;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.quality {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.quality small {
+  color: #5b6b62;
 }
 .brand {
   position: absolute;
@@ -114,24 +228,6 @@ h2 {
   font: inherit;
   font-size: 0.85rem;
   cursor: pointer;
-}
-/* Wide windows: the open panel docks beside the scene instead of over it. */
-@media (min-width: 900px) {
-  .app[data-panel="open"] {
-    --right-dock: var(--panel-width);
-  }
-  .app[data-engineer="open"] {
-    --left-dock: calc(var(--engineer-width) + 1.6rem);
-  }
-  .app .canvas {
-    left: var(--left-dock);
-    right: var(--right-dock);
-  }
-  .app .hud {
-    left: calc(
-      var(--left-dock) + (100% - var(--left-dock) - var(--right-dock)) / 2
-    );
-  }
 }
 /* A node's tooltip opens beside its label, towards the middle of the view. */
 .node-label[data-side="right"] .node-tooltip {
@@ -410,6 +506,11 @@ h2 {
 }
 /* Narrow windows: a sheet along the bottom, above the HUD row. */
 @media (max-width: 760px) {
+  .back-to-town {
+    top: 3.2rem;
+    bottom: auto;
+    padding: 0.35rem 0.9rem;
+  }
   .engineer {
     top: auto;
     left: 0.6rem;
