@@ -40,6 +40,24 @@ export function applyAction(sim: Sim, action: PlayerAction): Sim {
   }
 }
 
+/** A player action in plain words, for the postmortem: "set app to 3 instances". */
+export function actionText(action: PlayerAction): string {
+  switch (action.kind) {
+    case "setInstances":
+      return `set ${action.node} to ${action.instances} instance${action.instances === 1 ? "" : "s"}`;
+    case "setDown":
+      return `turned ${action.node} ${action.down ? "off" : "back on"}`;
+    case "setIndexed":
+      return action.indexed
+        ? `added an index on ${action.node}`
+        : `dropped the index on ${action.node}`;
+    case "setDropStale":
+      return `${action.dropStale ? "turned on" : "turned off"} dropping stale requests on ${action.node}`;
+    case "setHitRate":
+      return `set ${action.node}'s hit rate to ${Math.round(action.hitRate * 100)}%`;
+  }
+}
+
 /**
  * Plays a scenario for `ticks` ticks, applying each logged action before
  * the tick after its atTick, as the worker did. Returns every snapshot.

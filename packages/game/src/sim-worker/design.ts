@@ -116,6 +116,10 @@ export function catalog(service: string | null, level?: string): Catalog {
         monthly: monthly(defaults.costPerInstanceHour.value),
         perMillionRequests: defaults.costPerMillionRequests?.value ?? null,
         requirements: cardRequirements(card.name, defaults, reqs),
+        aloneHint:
+          card.aloneHint === undefined || svc === null
+            ? null
+            : card.aloneHint.replace("{records}", svc.records ?? "its data"),
       };
     });
   return {
@@ -397,6 +401,7 @@ export function designReport(design: Design): {
     }
   }
 
+  let unmetCount = 0;
   if (scenario !== null && service !== null) {
     const reqs = requirementsOf(service);
     const entries = [
@@ -406,6 +411,7 @@ export function designReport(design: Design): {
     for (const entry of entries) {
       const stores = writePathStores(scenario.topology, entry);
       for (const unmet of checkRequirements(reqs, stores)) {
+        unmetCount++;
         const message = unmet.reason.replace(/^The service/, `${service.name}`);
         if (said.has(message)) continue;
         said.add(message);
@@ -415,7 +421,11 @@ export function designReport(design: Design): {
   }
 
   return {
-    report: { runs: scenario !== null, problems },
+    report: {
+      runs: scenario !== null,
+      problems,
+      ordersSafe: scenario !== null && unmetCount === 0,
+    },
     scenario: scenario ?? idle(design, loop !== null),
   };
 }
@@ -446,6 +456,61 @@ function omit(
 
 function capitalise(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** A card's name for a component, in lower case: "app server". */
+function kindName(kind: string): string {
+  const card = cardDefaults.cards.find((c) => c.component === kind);
+  return (card?.name ?? kind).toLowerCase();
+}
+
+const article = (word: string) => (/^[aeiou]/.test(word) ? "an" : "a");
+
+/**
+ * What changed from one design to the next, in plain words for the
+ * postmortem ("added a cache and set app to 3 instances"). At most the
+ * first three changes; "rebuilt the room" when nothing visible changed.
+ */
+export function designChange(before: Design | null, after: Design): string {
+  const changes: string[] = [];
+  const old = new Map((before?.pieces ?? []).map((p) => [p.id, p]));
+  const now = new Map(after.pieces.map((p) => [p.id, p]));
+  for (const p of after.pieces) {
+    const was = old.get(p.id);
+    const name = kindName(p.kind);
+    if (was === undefined) {
+      changes.push(
+        p.instances > 1
+          ? `added ${p.instances} ${name}s`
+          : `added ${article(name)} ${name}`,
+      );
+      continue;
+    }
+    if (was.instances !== p.instances) {
+      changes.push(
+        `ran ${p.id} on ${p.instances} instance${p.instances === 1 ? "" : "s"} (was ${was.instances})`,
+      );
+    }
+    if (was.size !== p.size) changes.push(`made ${p.id} ${p.size}`);
+  }
+  for (const p of before?.pieces ?? []) {
+    if (!now.has(p.id)) changes.push(`removed ${p.id}`);
+  }
+  const key = (c: { from: string; to: string }) => `${c.from}→${c.to}`;
+  const oldCables = new Set((before?.cables ?? []).map(key));
+  const newCables = new Set(after.cables.map(key));
+  for (const c of after.cables) {
+    if (!oldCables.has(key(c))) changes.push(`connected ${c.from} to ${c.to}`);
+  }
+  for (const c of before?.cables ?? []) {
+    if (!newCables.has(key(c)))
+      changes.push(`unplugged ${c.from} from ${c.to}`);
+  }
+  if (changes.length === 0) return "rebuilt the room";
+  const shown = changes.slice(0, 3);
+  return shown.length === 1
+    ? shown[0]!
+    : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)!}`;
 }
 
 /** Every size a piece of this kind may take: ["small"] for a one-size component. */

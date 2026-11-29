@@ -14,6 +14,7 @@ import {
   catalog,
   designReport,
   designToScenario,
+  designChange,
   findLoop,
   newDesign,
   scenarioToDesign,
@@ -104,6 +105,9 @@ describe("catalog", () => {
     expect(cache.requirements[0]!.reason).toMatch(
       /Cache does not support transactions/,
     );
+    // Instead of a bare ✗, the cache says why in the service's words.
+    expect(cache.aloneHint).toBe("Can't store the orders on its own");
+    expect(db.aloneHint).toBeNull();
     // A card that stores nothing shows no requirement.
     expect(c.cards.find((x) => x.component === "server")!.requirements).toEqual(
       [],
@@ -165,7 +169,7 @@ describe("designReport", () => {
 
   it("a working bakery runs with nothing to warn about, and holds the lunchtime rush", () => {
     const { report } = designReport(bakery());
-    expect(report).toEqual({ runs: true, problems: [] });
+    expect(report).toEqual({ runs: true, problems: [], ordersSafe: true });
     const s = runFor(bakery(), 60);
     expect(s.totals.errorFraction).toBeLessThan(0.001);
     expect(s.totals.throughput).toBeCloseTo(35, 0);
@@ -198,6 +202,7 @@ describe("designReport", () => {
     });
     const { report } = designReport(d);
     expect(report.runs).toBe(true);
+    expect(report.ordersSafe).toBe(false);
     expect(report.problems).toEqual([
       {
         level: "warning",
@@ -271,5 +276,36 @@ describe("designs and scenario files", () => {
 
   it("refuses a broken file with what is wrong", () => {
     expect(() => scenarioToDesign({ nodes: [] })).toThrow();
+  });
+});
+
+describe("designChange", () => {
+  it("says what the player changed, in plain words", () => {
+    const before = bakery();
+    expect(designChange(null, before)).toBe(
+      "added a load balancer, added 3 app servers and added a database",
+    );
+    const more = {
+      ...before,
+      pieces: before.pieces.map((p) =>
+        p.id === "app" ? { ...p, instances: 4 } : p,
+      ),
+    };
+    expect(designChange(before, more)).toBe("ran app on 4 instances (was 3)");
+    const cached = {
+      ...before,
+      pieces: [...before.pieces, piece("cache", "cache", 8, 2)],
+      cables: [
+        ...before.cables,
+        { from: "app", to: "cache", mode: "sync" as const },
+      ],
+    };
+    expect(designChange(before, cached)).toBe(
+      "added a cache and connected app to cache",
+    );
+    expect(designChange(cached, before)).toBe(
+      "removed cache and unplugged app from cache",
+    );
+    expect(designChange(before, before)).toBe("rebuilt the room");
   });
 });
