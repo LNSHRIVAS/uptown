@@ -29,6 +29,18 @@ Every numeric default is stored as `{ "value": <number>, "source": "<URL or shor
   `consistency` (`"strong"` or `"eventual"`). A setting the player may choose within a range (a cache's
   `hitRate`) adds `min` and `max` beside its `value` and `source`.
 
+- `town.json`: the town's day for levels: its clock (opening and
+  closing time, town minutes per simulated second), residents and
+  routines (from, peak, to on the town clock).
+- `services.json`: town services (requirements, traffic, what their
+  writes keep, and a `day`: requests per visit, mix, and the share of
+  residents visiting during each routine). `cards.json`, `unlocks.json`:
+  the build drawer.
+- `levels.json`: levels (the citizen's request, needs, budget, win
+  rule, message thresholds and lines, the lesson for each ending);
+  `lessons.json`: lesson cards (a real concept's name, plain words, a
+  source). Level numbers are design choices and carry a `reason`.
+
 Example scenarios for the headless runner live in `../scenarios/`
 (`pnpm --filter @uptown/sim scenario <file>`). A scenario's own numbers
 (rates, mix) explain themselves in each client's `source` field. A scenario

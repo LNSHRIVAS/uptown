@@ -427,15 +427,37 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   takes the load offered per entry node. Clients (constant or piecewise-
   linear rate, read/write/static mix in percent) produce it via
   clientTraffic(clients, t).
+- **The town's day** (`schedule.ts`, `content/data/town.json`): in a
+  level, traffic comes from the residents' routines, not a hand-drawn
+  curve. A routine (quiet morning, daytime, lunch rush, evening) spreads
+  its visits over a window on the town clock as a triangle of area 1
+  peaking at its `peak`; a service's `day` (services.json) says what
+  share of the residents visit during each routine and how many requests
+  a visit sends, so rate(m) = Σ residents × share × requestsPerVisit ×
+  density(m), the real req/s at that hour (the bakery peaks at ~34 req/s
+  at 12:30). A sum of triangles is piecewise linear, so `townRateCurve`
+  is an exact piecewise RateCurve (shifted by an offset to carry on
+  mid-day). Only the clock is compressed (`townMinutesPerSecond`, 2: a
+  07:00–21:00 day in 7 simulated minutes); queues, waits and timeouts run
+  in real simulated seconds, so a 2.5-hour rush is 75 s of queueing.
+  Simplification: the town's day is the same every day (no seeded
+  variation yet).
 - **Build content** (`packages/content/data`): `cards.json` is the build
   drawer, a card per component in plain words (name, real product, one
   strength, one weakness, best for) under tabs by job (Run the app, Store
   data, Make it faster, Spread the load, Do it later); its numbers come
   from the component. `services.json` is what each town service needs
   (`needsTransactions`... with a reason) and the traffic its townsfolk
-  send (scenario clients without a target). `unlocks.json` lists the
+  send (scenario clients without a target), what its writes keep
+  (`records`, "the orders") and its `day` (above). A card that passes
+  writes on (the cache) says `aloneHint` ("Can't store {records} on its
+  own") instead of a bare ✗. `unlocks.json` lists the
   cards each level offers (sandbox: all six; starter: server, database,
-  cache).
+  cache). `levels.json` is a level: the citizen and their request in
+  plain words, needs tied to a service requirement or a p99 goal, the
+  budget, what winning takes and the message thresholds and lines, each
+  with a reason (level design, not model numbers). `lessons.json` is the
+  lesson cards: a real concept's name, plain words and a source.
 - **Scenarios** (`packages/content/scenarios/*.json`): nodes name a
   component from `packages/content`; a node may override its component's
   numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`;
@@ -579,7 +601,48 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   the bakery; Save downloads scenario JSON and Load reads any scenario
   file back (`scenarioToDesign` keeps what build mode does not edit,
   such as queries). While building, a click on a piece selects it for
-  building and the engineer panel stays closed.
+  building and the engineer panel stays closed. The room is sized to
+  what stands in it (`buildRoom`): 8 × 6 tiles when empty, so the pieces
+  read big, growing to leave 3 tiles beyond the furthest piece (up to
+  16 × 14), so placing near an edge makes room for the next piece; the
+  camera refits.
+- **Levels** (`sim-worker/level.ts`, `messages.ts`, `postmortem.ts`,
+  `ui/level/`): Level 1, "Rosa's bakery goes online", is the opening.
+  The loop: Rosa's request card in the town (briefing: her needs in
+  plain words, "orders must never get lost" for transactions and "my
+  regulars want it quick" for a p99 goal, the budget), "Let's build it"
+  zooms into the empty room with the starter cards (building: the clock
+  waits at 07:00 with the morning's first trickle), "Open the shop" runs
+  the town's day from 07:00 (open), and the end of the lunch rush judges
+  it (won, lost). The worker keeps the day: a sample per simulated
+  second (offered, errors, p99, cost, the busiest node), from which pure
+  functions make the messages, the verdict and the postmortem; frames
+  carry them as `frame.level`. A rebuild mid-day is a redeploy: the
+  design runs afresh but the clock carries on (the curve is shifted),
+  and it is logged with what changed (`designChange`), like engineer
+  panel actions (`actionText`). A change after the verdict goes back to
+  building. Win: through the rush (11:30–14:00) with p99 within the goal
+  for 90% of its seconds, at most 1% of its requests failed, the mean
+  cost over it within budget and the orders on a store meeting the
+  service's requirements (the one rule-based check). Messages
+  (`stepMessages`, a reducer over seconds): a grumble bubble over the
+  bakery after 3 s over the goal (one per 10 s; those held back count
+  up), a chat from Rosa when it stays slow (12 s), on errors (>1% for
+  2 s), on lost orders, and "quick again" after; at most one per 30 s,
+  combining the grumbles since the last; the phone rings at >5% errors
+  for 4 s with a 30 s timer (an hour on the clock), held chats while it
+  rings, resolved after 5 s under 1%, and a missed call loses the day.
+  The postmortem: a timeline (opening, the rush, slow and failing
+  stretches, the peak, Rosa's calls, the player's changes, the end), the
+  cause told at the bad second whose busiest node was busiest
+  (saturation, waiting on downstreams, the database, lost orders, over
+  budget, or why it held), what helped (a change followed within 20 s
+  by failures halving or p99 falling 30%) and the lesson for the ending
+  (levels.json → lessons.json), saved to the lesson book (localStorage,
+  every access guarded). `level.test.ts` plays the real day: 3 servers
+  win quietly, 2 melt (slow), 1 fails orders and Rosa phones, adding
+  servers during the call saves it, a cache as the store loses orders,
+  a medium database blows the budget.
 - **Town view** (`src/scene/town/`, the default view): the bakery
   district, a miniature on a cream plinth. `townLayout.ts` is the tile grid
   (12 × 10, one Kenney tile per cell): streets, 10 houses, the plaza with
@@ -637,9 +700,13 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   the engineer panel float over the scene (collapsed at first) and never
   squeeze it (a sheet above the HUD on narrow windows). The scenario
   description shows its first sentence with "more" (`ui/description.ts`).
-  Opening state: missing-index in the town, scripted events off, playing,
-  with the hint "The bakery's website is slow. Look inside the data
-  center." The camera opens on the story's two places, the bakery (with
+  Opening state: Level 1's request card over the town, paused (the
+  missing-index story, with its hint "The bakery's website is slow.
+  Look inside the data center.", and every scenario are in the
+  Controls picker, beside the level). The day's bar under the HUD has
+  the clock with the lunch rush marked, pause and speeds, and the goal
+  chips; Rosa's chat runs down the left, the phone rings bottom left.
+  The camera opens on the story's two places, the bakery (with
   the plaza) and the data center (`camera.focus`); zooming out shows the
   whole district.
 
@@ -685,15 +752,18 @@ see latency when nothing succeeds.)
 ## Media
 
 `docs/media/`: the town (calm, in trouble), the data center room, the
-aha moment, and build mode (`build-room.jpg`, `build-picker.jpg`,
-`build-bakery.mp4`, building a working bakery from an empty room). There
+aha moment, build mode (`build-room.jpg`, `build-picker.jpg`,
+`build-bakery.mp4`, building a working bakery from an empty room), and
+Level 1 (`level1-request-card.jpg`, `level1-phone-call.jpg`,
+`level1-postmortem.jpg`, `level1-loop.mp4`, the whole loop). There
 is no GPU here, so clips are captured frame by frame on a virtual clock
 (rAF and performance.now stubbed in the page, the sim stepped a tick per
 3 frames) and encoded with ffmpeg.
 
 ## Current milestone
 
-Milestone 4: town view. `packages/game` opens on the bakery district (the
-town view, a first vertical slice); clicking the data center zooms into the
-isometric data center of Milestone 3 (blocks, cables, heat, queues, traffic,
-errors, broker backlogs, engineer panel). See README roadmap.
+Milestone 5: Level 1 end to end. `packages/game` opens on Rosa's request
+in the bakery district (the town view); the player builds in the data
+center with the starter cards, opens the shop, and the town's day runs
+through the lunch rush to a verdict and a postmortem with a lesson. See
+README roadmap.

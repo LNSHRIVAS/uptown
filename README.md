@@ -221,8 +221,17 @@ each with its source. The simulation model behind them is explained in
         overloaded; click it to zoom in (the roof lifts) to the data
         center view. Tilt-shift, a low-quality mode, reduced motion
   - [ ] More districts and services, citizen happiness
-- **M5. Level 1 end to end (Noticeboard website)** with full polish:
-  animations, juice, sound.
+- **M5. Level 1 end to end (Rosa's bakery goes online):** _(in progress)_
+  - [x] Rosa's request card (her needs in plain words, the budget), build
+        from an empty room with the starter cards, open the shop
+  - [x] A day in town: traffic from residents' routines (quiet morning,
+        lunch rush, evening) on a compressed clock
+  - [x] Messages generated from the run: grumbles, Rosa's chat, a ringing
+        phone with a timer; rate limited and combined
+  - [x] Win or lose on the lunch rush (goals and budget), a postmortem
+        from the run (timeline, cause, what helped) and a lesson card
+        with the real concept, saved to a lesson book
+  - [ ] Full polish: animations, juice, sound
 - **M6. Levels 2–5** (Bakery orders, Photo sharing, CouchCinema, Festival
   event), budget, shareable town links, deploy to GitHub Pages. **First public
   release.**
