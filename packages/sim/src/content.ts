@@ -15,5 +15,6 @@ export function componentSpecFromContent(
     costPerInstanceHour: defaults.costPerInstanceHour.value,
     queueCapacity: defaults.queueCapacity.value,
     timeoutMs: defaults.timeoutMs.value,
+    healthChecks: defaults.healthChecks?.value ?? false,
   });
 }

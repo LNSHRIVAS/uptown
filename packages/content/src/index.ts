@@ -1,3 +1,4 @@
+import loadBalancerJson from "../data/components/load-balancer.json";
 import serverJson from "../data/components/server.json";
 import simJson from "../data/sim.json";
 
@@ -48,9 +49,18 @@ export interface ComponentDefaults {
   readonly queueCapacity: Sourced<number>;
   /** How long a request may wait before it fails as a timeout, in ms. */
   readonly timeoutMs: Sourced<number>;
+  /**
+   * Whether the component health-checks its downstream targets and routes
+   * only to healthy ones (a load balancer). Absent means false.
+   */
+  readonly healthChecks?: Sourced<boolean>;
 }
 
 /** Defaults for every component kind, keyed by component id. */
-export const componentDefaults: { readonly server: ComponentDefaults } = {
+export const componentDefaults: {
+  readonly server: ComponentDefaults;
+  readonly "load-balancer": ComponentDefaults;
+} = {
   server: serverJson,
+  "load-balancer": loadBalancerJson,
 };

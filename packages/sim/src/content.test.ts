@@ -4,16 +4,87 @@ import { componentSpecFromContent } from "./content";
 import { run, createSim } from "./engine";
 import { validateTopology } from "./topology";
 
-describe("server component defaults from @uptown/content", () => {
-  const server = componentDefaults.server;
-
-  it("cites a source for every number", () => {
-    for (const [key, field] of Object.entries(server)) {
-      if (typeof field !== "object") continue;
-      expect(typeof field.value, key).toBe("number");
-      expect(field.source.trim().length, key).toBeGreaterThan(10);
+describe("every component in @uptown/content", () => {
+  it("cites a source for every default", () => {
+    for (const [id, component] of Object.entries(componentDefaults)) {
+      for (const [key, field] of Object.entries(component)) {
+        if (typeof field !== "object") continue;
+        expect(["number", "boolean"], `${id}.${key}`).toContain(
+          typeof field.value,
+        );
+        expect(field.source.trim().length, `${id}.${key}`).toBeGreaterThan(10);
+      }
     }
   });
+
+  it("is a valid component spec", () => {
+    for (const component of Object.values(componentDefaults)) {
+      const spec = componentSpecFromContent(component);
+      expect(() =>
+        validateTopology({
+          nodes: [{ id: "x", spec, instances: 1 }],
+          edges: [],
+        }),
+      ).not.toThrow();
+    }
+  });
+});
+
+describe("load-balancer component defaults", () => {
+  const lb = componentSpecFromContent(componentDefaults["load-balancer"]);
+  const server = componentSpecFromContent(componentDefaults.server);
+
+  it("health-checks its targets; an app server does not", () => {
+    expect(lb.healthChecks).toBe(true);
+    expect(server.healthChecks).toBe(false);
+  });
+
+  it("is very fast and has far more capacity than the servers behind it", () => {
+    expect(lb.serviceTimeMs).toBeLessThan(1);
+    const capacity = (s: typeof lb) =>
+      (s.concurrencyPerInstance * 1000) / s.serviceTimeMs;
+    expect(capacity(lb)).toBeGreaterThan(1_000 * capacity(server));
+    // It waits longer than its targets do, so their timeouts fire first.
+    expect(lb.timeoutMs).toBeGreaterThan(server.timeoutMs);
+  });
+
+  it("in front of 3 servers at 30 req/s: barely busy, adds well under 1 ms", () => {
+    const traffic = (to: string) => [{ to, rates: { read: 30 } }];
+    const apps = ["a", "b", "c"].map((id) => ({
+      id,
+      spec: server,
+      instances: 1,
+    }));
+    const behind = run(
+      createSim(
+        {
+          nodes: [{ id: "lb", spec: lb, instances: 1 }, ...apps],
+          edges: apps.map((a) => ({ from: "lb", to: a.id })),
+        },
+        { seed: 1 },
+      ),
+      600,
+      traffic("lb"),
+    ).snapshots.at(-1)!;
+    const alone = run(
+      createSim(
+        { nodes: [{ id: "a", spec: server, instances: 1 }], edges: [] },
+        { seed: 1 },
+      ),
+      600,
+      [{ to: "a", rates: { read: 10 } }],
+    ).snapshots.at(-1)!;
+    const balancer = behind.nodes.find((n) => n.nodeId === "lb")!;
+    // Its connections are held while the servers answer (~230 ms each):
+    // 30 req/s × 0.23 s ≈ 7 of 256 slots.
+    expect(balancer.utilization).toBeLessThan(0.05);
+    expect(behind.totals.p50Ms - alone.totals.p50Ms).toBeGreaterThan(0);
+    expect(behind.totals.p50Ms - alone.totals.p50Ms).toBeLessThan(1);
+  });
+});
+
+describe("server component defaults from @uptown/content", () => {
+  const server = componentDefaults.server;
 
   it("is a valid component spec", () => {
     const spec = componentSpecFromContent(server);
