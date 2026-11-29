@@ -1,7 +1,9 @@
 // The data center for the loaded scenario, in an orthographic isometric
-// view: a soft floor with a subtle grid, a block per node and a cable per
-// edge. Pan and zoom only (no rotation), clamped to the floor. The layout
-// comes from scene/layout.ts; every look comes from scene/theme.ts.
+// view: a soft floor with a subtle grid along the cables, a block per node
+// and a cable per edge, animated from the blended snapshot (scene/live.ts):
+// heat, queues, traffic and errors. Pan and zoom only (no rotation),
+// clamped to the floor. The layout comes from scene/layout.ts, every look
+// from scene/theme.ts and every mapping from scene/visuals.ts.
 import { Grid, Line, MapControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
@@ -16,8 +18,10 @@ import {
   type SceneLayout,
 } from "./layout";
 import { NodeBlock } from "./NodeBlock";
+import { useLive } from "./live";
 import { LabelTracker, NodeLabels, type LabelRegistry } from "./NodeLabels";
 import { theme } from "./theme";
+import { Traffic } from "./Traffic";
 
 export function DataCenterView() {
   const scenarioId = useUi((s) => s.frame?.scenario.id ?? null);
@@ -55,18 +59,14 @@ export function DataCenterView() {
 }
 
 function DataCenter({ layout }: { readonly layout: SceneLayout }) {
-  const { ground } = layout;
-  const centre = {
-    x: (ground.minX + ground.maxX) / 2,
-    z: (ground.minZ + ground.maxZ) / 2,
-  };
+  const live = useLive();
+  const { floor } = layout;
+  const centre = toWorld(floor.centre);
   const { bounds } = layout;
   const nodesCentre = toWorld({
     u: (bounds.minU + bounds.maxU) / 2,
     v: (bounds.minV + bounds.maxV) / 2,
   });
-  const width = ground.maxX - ground.minX;
-  const depth = ground.maxZ - ground.minZ;
   const [sx, sy, sz] = theme.lighting.sunOffset;
   // The shadow camera covers the nodes, not the whole floor.
   const half =
@@ -102,31 +102,36 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
           position={[nodesCentre.x, 0, nodesCentre.z]}
         />
       </directionalLight>
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[centre.x, 0, centre.z]}
-        receiveShadow
-      >
-        <planeGeometry args={[width, depth]} />
-        <meshStandardMaterial color={theme.colors.ground} roughness={1} />
-      </mesh>
-      <Grid
-        args={[width, depth]}
-        position={[centre.x, 0.004, centre.z]}
-        cellSize={theme.grid.cellSize}
-        sectionSize={theme.grid.sectionSize}
-        cellThickness={theme.grid.cellThickness}
-        sectionThickness={theme.grid.sectionThickness}
-        cellColor={theme.colors.gridCell}
-        sectionColor={theme.colors.gridSection}
-        fadeDistance={1e4}
-        fadeStrength={0}
-      />
+      {/* The floor and its grid lie along the plan (turned 45° on the
+          world), so the cables run along the grid lines. */}
+      <group position={[centre.x, 0, centre.z]} rotation={[0, Math.PI / 4, 0]}>
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+          onPointerOver={() => useUi.getState().setHovered(null)}
+        >
+          <planeGeometry args={[floor.width, floor.depth]} />
+          <meshStandardMaterial color={theme.colors.ground} roughness={1} />
+        </mesh>
+        <Grid
+          args={[floor.width, floor.depth]}
+          position={[0, 0.004, 0]}
+          cellSize={theme.grid.cellSize}
+          sectionSize={theme.grid.cellSize}
+          cellThickness={theme.grid.cellThickness}
+          sectionThickness={theme.grid.cellThickness}
+          cellColor={theme.colors.gridCell}
+          sectionColor={theme.colors.gridCell}
+          fadeDistance={1e4}
+          fadeStrength={0}
+        />
+      </group>
       {layout.cables.map((cable, i) => (
         <CableLine key={i} cable={cable} />
       ))}
+      <Traffic layout={layout} live={live} />
       {layout.nodes.map((node) => (
-        <NodeBlock key={node.id} node={node} />
+        <NodeBlock key={node.id} node={node} live={live} />
       ))}
     </>
   );

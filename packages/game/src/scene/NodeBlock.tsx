@@ -1,33 +1,376 @@
 // One node of the data center: its instances as units of its component's
 // silhouette, greyed out while it is down (its label, badge and "off" sign
-// are in NodeLabels.tsx). Draws what the frame says; decides nothing.
+// are in NodeLabels.tsx), and what its metrics look like: the glow under it
+// and its window light (utilization), a pulsing roof light when
+// overloaded, the line of figures waiting in its queue (or a broker's
+// parcels on shelves) and red puffs for its errors. Every look comes from
+// scene/visuals.ts; this file only applies it.
 import { RoundedBox } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
-import { useLayoutEffect, useMemo } from "react";
-import { Color, MeshStandardMaterial } from "three";
+import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import {
+  Color,
+  InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Object3D,
+} from "three";
 import { useUi } from "../store";
-import { instanceUnits, type PlacedNode } from "./layout";
+import { instanceUnits, toWorld, type PlacedNode } from "./layout";
+import type { LiveRef } from "./live";
+import { softDisc } from "./textures";
 import { kindStyle, theme, type KindStyle } from "./theme";
+import {
+  crowdCount,
+  crowdSlot,
+  nodeLook,
+  puffCount,
+  puffs,
+  shelfCount,
+  shelfSlot,
+  slotScale,
+} from "./visuals";
 
-export function NodeBlock({ node }: { readonly node: PlacedNode }) {
+export function NodeBlock({
+  node,
+  live,
+}: {
+  readonly node: PlacedNode;
+  readonly live: LiveRef;
+}) {
   const instances = useUi(
     (s) => s.frame?.nodes.find((n) => n.id === node.id)?.instances ?? 1,
   );
   const offline = useUi(
     (s) => s.frame?.nodes.find((n) => n.id === node.id)?.offline ?? false,
   );
+  const setHovered = useUi((s) => s.setHovered);
   const style = kindStyle(node.kind);
   const units = instanceUnits(node.kind, instances);
   const { body, accent } = useFadingMaterials(style, offline, units.ghost);
+  const broker = node.kind === "queue";
+
+  // Utilization → window light (the accents glow).
+  useFrame(() => {
+    const look = nodeLook(live.current.nodes.get(node.id), live.current.timeMs);
+    const c = look.windowColor;
+    const k = look.windowIntensity;
+    accent.emissive.setRGB(c.r * k, c.g * k, c.b * k);
+  });
+
+  const hover = {
+    onPointerOver: (e: ThreeEvent<PointerEvent>) => {
+      e.stopPropagation();
+      setHovered(node.id);
+    },
+    onPointerOut: () => {
+      if (useUi.getState().hovered === node.id) setHovered(null);
+    },
+  };
 
   return (
-    <group position={[node.x, 0, node.z]}>
+    <group position={[node.x, 0, node.z]} {...hover}>
+      <Glow node={node} live={live} radius={glowRadius(style)} />
       {units.offsets.map((o, i) => (
         <group key={i} position={[o.x, o.y, o.z]}>
           <Unit style={style} size={units.size} body={body} accent={accent} />
         </group>
       ))}
+      <RoofLight node={node} live={live} top={units.top} />
+      {broker ? (
+        <Shelves node={node} live={live} />
+      ) : (
+        <Crowd node={node} live={live} />
+      )}
+      <Puffs node={node} live={live} top={units.top} />
     </group>
+  );
+}
+
+const glowRadius = (style: KindStyle) =>
+  Math.hypot(style.unit[0], style.unit[2]) / 2 + theme.heat.glowRadius;
+
+/** The glow on the floor under the block: its heat. */
+function Glow({
+  node,
+  live,
+  radius,
+}: {
+  readonly node: PlacedNode;
+  readonly live: LiveRef;
+  readonly radius: number;
+}) {
+  const material = useRef<MeshBasicMaterial>(null);
+  useFrame(() => {
+    const m = material.current;
+    if (m === null) return;
+    const look = nodeLook(live.current.nodes.get(node.id), live.current.timeMs);
+    const c = look.glowColor;
+    m.color.setRGB(c.r, c.g, c.b);
+    m.opacity = look.glowOpacity;
+  });
+  return (
+    <mesh
+      rotation={[-Math.PI / 2, 0, 0]}
+      position={[0, 0.012, 0]}
+      renderOrder={-1}
+      raycast={() => null}
+    >
+      <circleGeometry args={[radius, 40]} />
+      <meshBasicMaterial
+        ref={material}
+        map={softDisc()}
+        transparent
+        depthWrite={false}
+        opacity={0}
+      />
+    </mesh>
+  );
+}
+
+/** A red light on the roof that pulses while the node is overloaded. */
+function RoofLight({
+  node,
+  live,
+  top,
+}: {
+  readonly node: PlacedNode;
+  readonly live: LiveRef;
+  readonly top: number;
+}) {
+  const bulb = useRef<Mesh>(null);
+  const halo = useRef<Mesh>(null);
+  const bulbMaterial = useRef<MeshBasicMaterial>(null);
+  const haloMaterial = useRef<MeshBasicMaterial>(null);
+  useFrame(() => {
+    const l = live.current;
+    const light = nodeLook(l.nodes.get(node.id), l.timeMs).roofLight;
+    for (const m of [bulb.current, halo.current]) {
+      if (m !== null) m.visible = light > 0;
+    }
+    halo.current?.scale.setScalar(0.6 + light);
+    if (haloMaterial.current !== null)
+      haloMaterial.current.opacity = 0.85 * light;
+    bulbMaterial.current?.color
+      .set(theme.heat.roofColor)
+      .multiplyScalar(0.55 + 0.45 * light);
+  });
+  const r = theme.heat.roofRadius;
+  return (
+    <group position={[0, top + r + 0.12, 0]}>
+      <mesh ref={bulb} visible={false}>
+        <sphereGeometry args={[r, 16, 12]} />
+        <meshBasicMaterial ref={bulbMaterial} color={theme.heat.roofColor} />
+      </mesh>
+      {/* A disc facing the isometric camera: the light's halo. */}
+      <mesh
+        ref={halo}
+        visible={false}
+        rotation={[-Math.atan(Math.SQRT1_2), Math.PI / 4, 0, "YXZ"]}
+        raycast={() => null}
+      >
+        <circleGeometry args={[r * 4, 32]} />
+        <meshBasicMaterial
+          ref={haloMaterial}
+          color={theme.heat.roofColor}
+          map={softDisc()}
+          transparent
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+const scratch = new Object3D();
+
+/** The queue: a line of small figures standing in front of the block. */
+function Crowd({
+  node,
+  live,
+}: {
+  readonly node: PlacedNode;
+  readonly live: LiveRef;
+}) {
+  const c = theme.crowd;
+  const bodies = useRef<InstancedMesh>(null);
+  const heads = useRef<InstancedMesh>(null);
+  const slots = useMemo(
+    () =>
+      Array.from({ length: c.max }, (_, i) => {
+        const p = crowdSlot(i);
+        return toWorld(p);
+      }),
+    [c.max],
+  );
+  useLayoutEffect(() => {
+    const mesh = bodies.current;
+    if (mesh === null) return;
+    const color = new Color();
+    for (let i = 0; i < c.max; i++) {
+      mesh.setColorAt(i, color.set(c.colors[i % c.colors.length]!));
+    }
+    if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
+  }, [c.max, c.colors]);
+  useFrame(() => {
+    const m = live.current.nodes.get(node.id);
+    const count = m === undefined ? 0 : crowdCount(m.queueDepth);
+    for (const [mesh, y] of [
+      [bodies.current, c.height / 2],
+      [heads.current, c.height + c.head * 0.6],
+    ] as const) {
+      if (mesh === null) continue;
+      for (let i = 0; i < c.max; i++) {
+        const s = slotScale(count, i);
+        const p = slots[i]!;
+        // A figure grows up out of the floor as it joins.
+        scratch.position.set(p.x, y * s, p.z);
+        scratch.scale.setScalar(s);
+        scratch.updateMatrix();
+        mesh.setMatrixAt(i, scratch.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  });
+  return (
+    <>
+      <instancedMesh
+        ref={bodies}
+        args={[undefined, undefined, c.max]}
+        castShadow
+        frustumCulled={false}
+      >
+        <capsuleGeometry args={[c.radius, c.height - 2 * c.radius, 4, 8]} />
+        <meshStandardMaterial roughness={0.8} />
+      </instancedMesh>
+      <instancedMesh
+        ref={heads}
+        args={[undefined, undefined, c.max]}
+        castShadow
+        frustumCulled={false}
+      >
+        <sphereGeometry args={[c.head, 12, 8]} />
+        <meshStandardMaterial color="#f2d4b5" roughness={0.8} />
+      </instancedMesh>
+    </>
+  );
+}
+
+/** A broker's backlog: parcels piling up on shelves beside it. */
+function Shelves({
+  node,
+  live,
+}: {
+  readonly node: PlacedNode;
+  readonly live: LiveRef;
+}) {
+  const s = theme.shelves;
+  const max = s.rows * s.perRow;
+  const parcels = useRef<InstancedMesh>(null);
+  useFrame(() => {
+    const mesh = parcels.current;
+    if (mesh === null) return;
+    const m = live.current.nodes.get(node.id);
+    const count = m === undefined ? 0 : shelfCount(m.queueDepth);
+    for (let i = 0; i < max; i++) {
+      const k = slotScale(count, i);
+      const p = shelfSlot(i);
+      scratch.position.set(p.u, p.y - (s.parcelSize / 2) * (1 - k), 0);
+      scratch.scale.setScalar(k);
+      scratch.updateMatrix();
+      mesh.setMatrixAt(i, scratch.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  const at = toWorld({ u: 0, v: s.offsetV });
+  // The shelf runs along the plan's u: the world turned by 45°.
+  return (
+    <group position={[at.x, 0, at.z]} rotation={[0, Math.PI / 4, 0]}>
+      {Array.from({ length: s.rows }, (_, r) => (
+        <mesh
+          key={r}
+          position={[0, (r + 1) * s.rowHeight - s.rowHeight / 2 - 0.07, 0]}
+          castShadow
+          receiveShadow
+        >
+          <boxGeometry args={[s.width + 0.08, 0.03, s.depth]} />
+          <meshStandardMaterial color={s.color} roughness={0.9} />
+        </mesh>
+      ))}
+      {[-1, 1].map((side) => (
+        <mesh
+          key={side}
+          position={[
+            (side * (s.width + 0.08)) / 2,
+            (s.rows * s.rowHeight) / 2,
+            0,
+          ]}
+          castShadow
+        >
+          <boxGeometry args={[0.04, s.rows * s.rowHeight, s.depth]} />
+          <meshStandardMaterial color={s.color} roughness={0.9} />
+        </mesh>
+      ))}
+      <instancedMesh
+        ref={parcels}
+        args={[undefined, undefined, max]}
+        castShadow
+        frustumCulled={false}
+      >
+        <boxGeometry args={[s.parcelSize, s.parcelSize, s.parcelSize]} />
+        <meshStandardMaterial color={s.parcelColor} roughness={0.7} />
+      </instancedMesh>
+    </group>
+  );
+}
+
+/** Errors: red puffs rising off the top of the node. */
+function Puffs({
+  node,
+  live,
+  top,
+}: {
+  readonly node: PlacedNode;
+  readonly live: LiveRef;
+  readonly top: number;
+}) {
+  const p = theme.puffs;
+  const mesh = useRef<InstancedMesh>(null);
+  useFrame(() => {
+    const m = mesh.current;
+    if (m === null) return;
+    const metrics = live.current.nodes.get(node.id);
+    const count = metrics === undefined ? 0 : puffCount(metrics.errorRate);
+    const shown = puffs(count, live.current.timeMs);
+    for (let i = 0; i < p.max; i++) {
+      const puff = shown[i];
+      if (puff === undefined) {
+        scratch.scale.setScalar(0);
+      } else {
+        scratch.position.set(puff.x, top + 0.1 + puff.y, puff.z);
+        scratch.scale.setScalar(puff.scale);
+      }
+      scratch.updateMatrix();
+      m.setMatrixAt(i, scratch.matrix);
+    }
+    m.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh
+      ref={mesh}
+      args={[undefined, undefined, p.max]}
+      frustumCulled={false}
+      raycast={() => null}
+    >
+      <icosahedronGeometry args={[p.size, 1]} />
+      <meshBasicMaterial
+        color={p.color}
+        transparent
+        opacity={p.opacity}
+        depthWrite={false}
+      />
+    </instancedMesh>
   );
 }
 
