@@ -17,7 +17,7 @@ const controller = createController({
 
 const api: SimWorkerApi = {
   listScenarios: () => controller.listScenarios(),
-  loadScenario: (id) => controller.loadScenario(id),
+  loadScenario: (id, options) => controller.loadScenario(id, options),
   play: () => controller.play(),
   pause: () => controller.pause(),
   setSpeed: (speed) => controller.setSpeed(speed),

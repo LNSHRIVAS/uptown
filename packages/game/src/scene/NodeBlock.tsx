@@ -46,6 +46,8 @@ export function NodeBlock({
     (s) => s.frame?.nodes.find((n) => n.id === node.id)?.offline ?? false,
   );
   const setHovered = useUi((s) => s.setHovered);
+  const setSelected = useUi((s) => s.setSelected);
+  const selected = useUi((s) => s.selected === node.id);
   const style = kindStyle(node.kind);
   const units = instanceUnits(node.kind, instances);
   const { body, accent } = useFadingMaterials(style, offline, units.ghost);
@@ -67,11 +69,20 @@ export function NodeBlock({
     onPointerOut: () => {
       if (useUi.getState().hovered === node.id) setHovered(null);
     },
+    // A click (not the end of a pan) opens the node's engineer panel.
+    onClick: (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      if (e.delta > theme.selection.clickSlopPx) return;
+      setSelected(node.id);
+    },
   };
 
   return (
     <group position={[node.x, 0, node.z]} {...hover}>
       <Glow node={node} live={live} radius={glowRadius(style)} />
+      {selected && (
+        <SelectionRing radius={Math.hypot(style.unit[0], style.unit[2]) / 2} />
+      )}
       {units.offsets.map((o, i) => (
         <group key={i} position={[o.x, o.y, o.z]}>
           <Unit style={style} size={units.size} body={body} accent={accent} />
@@ -124,6 +135,26 @@ function Glow({
         transparent
         depthWrite={false}
         opacity={0}
+      />
+    </mesh>
+  );
+}
+
+/** A ring on the floor round the node whose engineer panel is open. */
+function SelectionRing({ radius }: { readonly radius: number }) {
+  const r = radius + theme.selection.gap;
+  return (
+    <mesh
+      rotation={[-Math.PI / 2, 0, 0]}
+      position={[0, 0.016, 0]}
+      raycast={() => null}
+    >
+      <ringGeometry args={[r, r + theme.selection.width, 64]} />
+      <meshBasicMaterial
+        color={theme.selection.color}
+        transparent
+        opacity={theme.selection.opacity}
+        depthWrite={false}
       />
     </mesh>
   );

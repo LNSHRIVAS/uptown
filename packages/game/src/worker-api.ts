@@ -27,6 +27,12 @@ export type PlayerAction =
       readonly kind: "setInstances";
       readonly node: string;
       readonly instances: number;
+    }
+  | {
+      readonly kind: "setHitRate";
+      readonly node: string;
+      /** 0–1. */
+      readonly hitRate: number;
     };
 
 /**
@@ -47,6 +53,8 @@ export interface ScenarioInfo {
   readonly description: string;
   readonly durationSeconds: number;
   readonly nodeCount: number;
+  /** How many scripted events (outages, index changes) it has. */
+  readonly eventCount: number;
   /** What the data center view draws: the scenario's wiring, fixed per scenario. */
   readonly map: DataCenterMap;
 }
@@ -86,6 +94,8 @@ export interface NodeState {
   readonly id: string;
   /** Its component's display name. */
   readonly component: string;
+  /** Its component's id, as MapNode.kind. */
+  readonly kind: string;
   readonly instances: number;
   /** The player's (or an event's) down flag. */
   readonly down: boolean;
@@ -97,6 +107,40 @@ export interface NodeState {
   readonly canIndex: boolean;
   /** Whether it runs app code, where rack-timeout can drop stale requests. */
   readonly canDropStale: boolean;
+  /**
+   * Its hit rate, 0–1, for a node that answers some requests itself (a
+   * cache, a CDN); null for every other node.
+   */
+  readonly hitRate: number | null;
+  /** The range its component's source supports for the hit rate, or null. */
+  readonly hitRateRange: { readonly min: number; readonly max: number } | null;
+  /** The request types its hit rate applies to (reads; a CDN's static files). */
+  readonly cachedTypes: readonly ("read" | "write" | "static")[];
+  /** Whether callers skip it when it is down (a cache-aside cache). */
+  readonly failOpen: boolean;
+  /** Whether the work it forwards is its caller's own call (cache-aside). */
+  readonly aside: boolean;
+  /** Whether it is a message broker (a queue). */
+  readonly broker: boolean;
+}
+
+/** Simulated seconds of history the worker keeps for sparklines. */
+export const HISTORY_SECONDS = 60;
+
+/** One node over one simulated second: the means over its ticks. */
+export interface NodeSample {
+  readonly utilization: number;
+  /** null: no request succeeded there that second. */
+  readonly p99Ms: number | null;
+  /** Failed at the node, req/s. */
+  readonly errorRate: number;
+}
+
+/** Every node over one simulated second. */
+export interface HistorySample {
+  /** The second it ends at, simulated seconds. */
+  readonly timeSeconds: number;
+  readonly nodes: Readonly<Record<string, NodeSample>>;
 }
 
 /** How long the worker's ticks took during one frame, wall-clock ms. */
@@ -129,19 +173,29 @@ export interface WorkerFrame {
   readonly nodes: readonly NodeState[];
   readonly actionCount: number;
   readonly timing: TickTiming;
+  /** Whether the scenario's scripted events run (the player may turn them off). */
+  readonly scriptedEvents: boolean;
+  /** The last HISTORY_SECONDS simulated seconds, oldest first. */
+  readonly history: readonly HistorySample[];
+}
+
+/** How to load a scenario. */
+export interface LoadOptions {
+  /** Run its scripted events (default true); off, the player makes the fixes. */
+  readonly scriptedEvents?: boolean;
 }
 
 /** The worker's API, called through Comlink (every call is async). */
 export interface SimWorkerApi {
   listScenarios(): readonly ScenarioInfo[];
   /** Starts a scenario at tick 0, paused, with an empty action log. */
-  loadScenario(id: string): void;
+  loadScenario(id: string, options?: LoadOptions): void;
   play(): void;
   pause(): void;
   setSpeed(speed: Speed): void;
   /** Runs exactly one tick, paused. */
   step(): void;
-  /** The current scenario again from tick 0, paused, with an empty log. */
+  /** The current scenario again from tick 0, paused, with an empty log (same options). */
   restart(): void;
   /** Past the end: keeps playing with the clients at their last rate. */
   keepRunning(): void;

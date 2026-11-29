@@ -39,8 +39,16 @@ export function DataCenterView() {
     );
   }
   const labels: LabelRegistry = useRef(new Map());
+  const pointing = useUi((s) => s.hovered !== null);
   return (
-    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+    <div
+      style={{
+        position: "relative",
+        width: "100%",
+        height: "100%",
+        cursor: pointing ? "pointer" : undefined,
+      }}
+    >
       <Canvas orthographic shadows flat dpr={[1, 2]}>
         <color attach="background" args={[theme.colors.background]} />
         {/* A new scenario remounts the floor, so its fit starts fresh. */}
@@ -109,6 +117,11 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
           onPointerOver={() => useUi.getState().setHovered(null)}
+          onClick={(e) => {
+            // A click on the bare floor (not a pan) closes the panel.
+            if (e.delta <= theme.selection.clickSlopPx)
+              useUi.getState().setSelected(null);
+          }}
         >
           <planeGeometry args={[floor.width, floor.depth]} />
           <meshStandardMaterial color={theme.colors.ground} roughness={1} />
@@ -160,9 +173,27 @@ function CameraRig({ layout }: { readonly layout: SceneLayout }) {
   const controls = useRef<ComponentRef<typeof MapControls>>(null);
   const fitted = useRef(false);
 
+  const fittedSize = useRef<{ width: number; height: number } | null>(null);
   useLayoutEffect(() => {
+    if (size.width === 0 || size.height === 0) return;
+    const last = fittedSize.current;
+    fittedSize.current = { width: size.width, height: size.height };
+    if (fitted.current) {
+      // The canvas changed size (a panel docked beside it, a window
+      // resize): scale the zoom with it, so the same part of the floor
+      // stays in view around the same centre.
+      if (last === null) return;
+      const k = Math.min(size.width / last.width, size.height / last.height);
+      if (k === 1) return;
+      const camera = get().camera;
+      camera.zoom = Math.min(
+        theme.camera.maxZoom,
+        Math.max(theme.camera.minZoom, camera.zoom * k),
+      );
+      camera.updateProjectionMatrix();
+      return;
+    }
     // Fit once per scenario, when the canvas first has a size.
-    if (fitted.current || size.width === 0 || size.height === 0) return;
     fitted.current = true;
     const camera = get().camera;
     const { target: c, zoom } = fitView(layout.nodes, size);

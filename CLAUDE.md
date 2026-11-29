@@ -74,8 +74,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   (read-through).
 - **Player actions** on a running sim, each from the next tick, carrying
   the queue state over: `setNodeDown`, `setNodeIndexed`,
-  `setNodeInstances(sim, id, n)` (a whole number ≥ 0; 0 is down) and
-  `setNodeDropStale(sim, id, on)` (copies that node's spec).
+  `setNodeInstances(sim, id, n)` (a whole number ≥ 0; 0 is down),
+  `setNodeDropStale(sim, id, on)` (copies that node's spec) and
+  `setNodeHitRate(sim, id, h)` (0–1, the node's `hitRate`).
   `startScenario` / `advanceScenario` step a scenario one tick at a time
   with its events (`runScenario` uses them); past `durationSeconds` the
   clients hold their rate at the end.
@@ -439,11 +440,13 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   or Keep running (`advanceScenario` holds the clients at their rate at
   the end).
 - **Frames**: after each change the worker posts a `WorkerFrame` (latest
-  snapshot, tick, simulated time, play state, node settings, tick timing).
+  snapshot, tick, simulated time, play state, node settings, tick timing,
+  and `history`: the last 60 simulated seconds of each node's utilization,
+  p99 and error rate, one mean per second, `sim-worker/history.ts`).
   Every frame carries its tick and time, so the renderer can interpolate
   between the last two. In dev the worker logs its tick time every 5 s.
 - **Player actions** (`PlayerAction`: instances, down, indexed,
-  dropStaleRequests) map one to one to engine setters. They are applied
+  dropStaleRequests, hitRate) map one to one to engine setters. They are applied
   between ticks (the worker handles a message only between wakes) and
   logged with the ticks completed (`LoggedAction.atTick`); `replay()`
   gives the same snapshots, for replays and share links later.
@@ -493,11 +496,29 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   shelves and its oldest message's age on its label. Animation stops
   while paused. `missing-index-look.test.ts` checks the look against the
   real run.
+- **Scripted events**: `loadScenario(id, { scriptedEvents: false })` runs
+  a scenario without its `events`, so the player makes the fix (the
+  picker's checkbox; restart keeps the choice).
+- **Engineer panel** (`ui/EngineerPanel.tsx`): clicking a node opens it
+  (Escape, × or a click on the floor closes it). Its content comes from
+  pure, tested functions in `ui/engineer.ts`: `nodeInsight` (the "what's
+  happening here" line, from the snapshot, node settings and wiring: it
+  follows sync calls to where their time is spent, so an app waiting on
+  a cache-aside cache's misses names the database), `metricRows` (plain
+  label, technical name beside it; a cache-aside cache shows its own
+  lookup apart from R with misses) and `sparkPath` (the history). Its
+  actions are only those the node supports: ± instances, turn off/on, Add
+  index (`canIndex`), drop stale requests (`canDropStale`), and a hit
+  rate slider over the range its component's content cites. Thresholds
+  are in `theme.ts` (`insight`). `missing-index-player.test.ts` checks
+  the player's fix: events off, Add index at 100 s, recovered by 160 s.
 - **Layout**: the scene fills the window; the brand and the system HUD
   (`ui/Hud.tsx`, success rate, p50/p99 or "—", cost per month, rolling
   with `ui/hud.ts`) float over it; the controls are a side panel, docked
   beside the scene on wide windows and sliding over it (closed at first)
-  on narrow ones.
+  on narrow ones. The engineer panel docks on the left the same way (a
+  sheet above the HUD on narrow windows); the camera scales its zoom
+  with the canvas, so the floor stays in view.
 
 ## Known issues
 

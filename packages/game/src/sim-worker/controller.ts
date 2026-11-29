@@ -22,6 +22,7 @@ import {
 } from "@uptown/sim";
 import {
   SPEEDS,
+  type LoadOptions,
   type LoggedAction,
   type PlayerAction,
   type ScenarioInfo,
@@ -30,6 +31,7 @@ import {
   type WorkerFrame,
 } from "../worker-api";
 import { applyAction, dataCenterMap, nodeState } from "./actions";
+import { addSnapshot, emptyHistory, type History } from "./history";
 
 /** Wall ms between wakes while playing: about one 60 fps frame. */
 export const WAKE_INTERVAL_MS = 1000 / 60;
@@ -67,6 +69,7 @@ export function createController(deps: ControllerDeps): Controller {
         description: scenario.description,
         durationSeconds: scenario.durationSeconds,
         nodeCount: scenario.topology.nodes.length,
+        eventCount: scenario.events.length,
         map: dataCenterMap(scenario),
       };
     })
@@ -79,6 +82,8 @@ export function createController(deps: ControllerDeps): Controller {
   let playing = false;
   let speed: Speed = 1;
   let keepRunning = false;
+  let scriptedEvents = true;
+  let history: History = emptyHistory;
   let onFrame: ((frame: WorkerFrame) => void) | null = null;
 
   let cancelWake: (() => void) | null = null;
@@ -116,6 +121,8 @@ export function createController(deps: ControllerDeps): Controller {
       nodes: r.sim.topology.nodes.map(nodeState),
       actionCount: log.length,
       timing,
+      scriptedEvents,
+      history: history.samples,
     };
   }
 
@@ -133,6 +140,7 @@ export function createController(deps: ControllerDeps): Controller {
     const ms = deps.now() - t0;
     run = result.run;
     snapshot = result.snapshot;
+    history = addSnapshot(history, snapshot);
     frameTicks++;
     frameTickMs += ms;
     frameMaxMs = Math.max(frameMaxMs, ms);
@@ -197,21 +205,24 @@ export function createController(deps: ControllerDeps): Controller {
     dueTicks = 0;
   }
 
-  function reset(id: string): void {
+  function reset(id: string, events: boolean): void {
     const scenario = parsed.get(id);
     if (scenario === undefined) throw new Error(`Unknown scenario "${id}"`);
     stopLoop();
     info = infos.find((i) => i.id === id)!;
-    run = startScenario(scenario);
+    scriptedEvents = events;
+    // Without its events the player makes the fixes (or the outages).
+    run = startScenario(events ? scenario : { ...scenario, events: [] });
     snapshot = null;
+    history = emptyHistory;
     log = [];
     keepRunning = false;
   }
 
   return {
     listScenarios: () => infos,
-    loadScenario(id) {
-      reset(id);
+    loadScenario(id: string, options?: LoadOptions) {
+      reset(id, options?.scriptedEvents ?? true);
       emit();
     },
     play() {
@@ -240,7 +251,7 @@ export function createController(deps: ControllerDeps): Controller {
       emit();
     },
     restart() {
-      reset(info?.id ?? "");
+      reset(info?.id ?? "", scriptedEvents);
       emit();
     },
     keepRunning() {

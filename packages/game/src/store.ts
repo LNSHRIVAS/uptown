@@ -21,6 +21,9 @@ interface UiState {
   /** The node the pointer is over in the data center view, if any. */
   readonly hovered: string | null;
   readonly setHovered: (id: string | null) => void;
+  /** The node whose engineer panel is open, if any. */
+  readonly selected: string | null;
+  readonly setSelected: (id: string | null) => void;
   /** Whether the side panel is open. */
   readonly panelOpen: boolean;
   readonly setPanelOpen: (open: boolean) => void;
@@ -37,6 +40,8 @@ export const useUi = create<UiState>()((set) => ({
   previousFrameAt: null,
   hovered: null,
   setHovered: (hovered) => set({ hovered }),
+  selected: null,
+  setSelected: (selected) => set({ selected }),
   // Open where there is room for it beside the scene.
   panelOpen:
     typeof window === "undefined" ||
@@ -63,6 +68,10 @@ export function sim(): Remote<SimWorkerApi> {
             ? { frame }
             : {
                 frame,
+                // A new scenario closes the engineer panel.
+                ...(s.frame?.scenario.id === frame.scenario.id
+                  ? {}
+                  : { selected: null }),
                 previousFrame: s.frame,
                 frameAt: performance.now(),
                 previousFrameAt: s.frame === null ? null : s.frameAt,

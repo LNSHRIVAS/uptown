@@ -1,4 +1,5 @@
 // Player actions → engine settings, and replaying a logged session.
+import { componentDefaults, type ComponentDefaults } from "@uptown/content";
 import {
   advanceScenario,
   isDown,
@@ -6,6 +7,7 @@ import {
   REQUEST_TYPES,
   setNodeDown,
   setNodeDropStale,
+  setNodeHitRate,
   setNodeIndexed,
   setNodeInstances,
   startScenario,
@@ -33,6 +35,8 @@ export function applyAction(sim: Sim, action: PlayerAction): Sim {
       return setNodeDropStale(sim, action.node, action.dropStale);
     case "setInstances":
       return setNodeInstances(sim, action.node, action.instances);
+    case "setHitRate":
+      return setNodeHitRate(sim, action.node, action.hitRate);
   }
 }
 
@@ -64,6 +68,7 @@ export function nodeState(node: NodeInstance): NodeState {
   return {
     id: node.id,
     component: node.spec.name,
+    kind: node.spec.id,
     instances: node.instances,
     down: node.down === true,
     offline: isDown(node),
@@ -74,6 +79,33 @@ export function nodeState(node: NodeInstance): NodeState {
     ),
     // rack-timeout is Rack middleware: only the app server runs app code.
     canDropStale: node.spec.id === "server",
+    ...hitRateOf(node),
+    cachedTypes: node.spec.cachedTypes ?? ["read"],
+    failOpen: node.spec.failOpen === true,
+    aside: node.spec.aside === true,
+    broker: node.spec.broker === true,
+  };
+}
+
+/**
+ * A node's hit rate and the range its component's source supports
+ * (content's hitRate min and max), for a component that has one: the
+ * cache and the CDN. Other nodes answer nothing early.
+ */
+function hitRateOf(
+  node: NodeInstance,
+): Pick<NodeState, "hitRate" | "hitRateRange"> {
+  const defaults = (
+    componentDefaults as Readonly<Record<string, ComponentDefaults>>
+  )[node.spec.id];
+  const range = defaults?.hitRate;
+  if (range === undefined && node.hitRate === undefined) {
+    return { hitRate: null, hitRateRange: null };
+  }
+  return {
+    hitRate: node.hitRate ?? node.spec.hitRate ?? 0,
+    hitRateRange:
+      range === undefined ? null : { min: range.min, max: range.max },
   };
 }
 
