@@ -48,6 +48,26 @@ describe("load-balancer component defaults", () => {
     expect(lb.timeoutMs).toBeGreaterThan(server.timeoutMs);
   });
 
+  it("is a managed AWS ALB: no practical connection limit at town scale, 60 s idle timeout", () => {
+    // Even every connection a town's servers could keep busy for the full
+    // timeout (dozens of servers × hundreds of req/s × 60 s) fits.
+    expect(lb.concurrencyPerInstance).toBeGreaterThanOrEqual(100_000);
+    expect(lb.timeoutMs).toBe(60_000);
+    for (const field of [
+      "concurrencyPerInstance",
+      "timeoutMs",
+      "costPerInstanceHour",
+      "queueCapacity",
+    ] as const) {
+      expect(componentDefaults["load-balancer"][field].source).toMatch(
+        /ALB|Application Load Balancer|Elastic Load Balancing/,
+      );
+      expect(componentDefaults["load-balancer"][field].source).not.toMatch(
+        /nginx/i,
+      );
+    }
+  });
+
   it("in front of 3 servers at 30 req/s: barely busy, adds well under 1 ms", () => {
     const traffic = (to: string) => [{ to, rates: { read: 30 } }];
     const apps = ["a", "b", "c"].map((id) => ({
@@ -76,8 +96,10 @@ describe("load-balancer component defaults", () => {
     ).snapshots.at(-1)!;
     const balancer = behind.nodes.find((n) => n.nodeId === "lb")!;
     // Its connections are held while the servers answer (~230 ms each):
-    // 30 req/s × 0.23 s ≈ 7 of 256 slots.
-    expect(balancer.utilization).toBeLessThan(0.05);
+    // 30 req/s × 0.23 s ≈ 7 connections, a sliver of what it can hold.
+    expect(balancer.inCall).toBeGreaterThan(5);
+    expect(balancer.inCall).toBeLessThan(10);
+    expect(balancer.utilization).toBeLessThan(0.001);
     expect(behind.totals.p50Ms - alone.totals.p50Ms).toBeGreaterThan(0);
     expect(behind.totals.p50Ms - alone.totals.p50Ms).toBeLessThan(1);
   });
