@@ -47,6 +47,38 @@ export interface ScenarioInfo {
   readonly description: string;
   readonly durationSeconds: number;
   readonly nodeCount: number;
+  /** What the data center view draws: the scenario's wiring, fixed per scenario. */
+  readonly map: DataCenterMap;
+}
+
+/** A node as the data center view places it. */
+export interface MapNode {
+  readonly id: string;
+  /** Its component's id: "server", "load-balancer", "cache", "database", "cdn", "queue". */
+  readonly kind: string;
+  /** Its component's display name. */
+  readonly name: string;
+  /** Its "position" in the scenario file, in grid cells, if it has one. */
+  readonly position: { readonly x: number; readonly y: number } | null;
+}
+
+/** An edge as the data center view draws it: a cable. */
+export interface MapEdge {
+  readonly from: string;
+  readonly to: string;
+  /** Whether the caller waits for the call ("sync") or not ("async"). */
+  readonly mode: "sync" | "async";
+  /** The request type it carries, or null for every type. */
+  readonly filter: "read" | "write" | "static" | null;
+}
+
+/** A scenario's wiring for the data center view. */
+export interface DataCenterMap {
+  /** In the scenario's order. */
+  readonly nodes: readonly MapNode[];
+  readonly edges: readonly MapEdge[];
+  /** The nodes the town's clients send to, in the scenario's order. */
+  readonly entries: readonly string[];
 }
 
 /** A node's player-settable state, for the controls. */
@@ -55,7 +87,10 @@ export interface NodeState {
   /** Its component's display name. */
   readonly component: string;
   readonly instances: number;
+  /** The player's (or an event's) down flag. */
   readonly down: boolean;
+  /** Down for the simulation: flagged down, or running no instances. */
+  readonly offline: boolean;
   readonly indexed: boolean;
   readonly dropStale: boolean;
   /** Whether any of its queries has an indexed version to switch to. */
