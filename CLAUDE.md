@@ -112,6 +112,17 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     fail_j = own_j + (1 − own_j) × Σ_sync f_e × fail_to(e). System totals
     count each failure once, where it happened, so requests are conserved:
     offered = throughput + errors + change in ΣN
+  - abandoned calls: with D fixed, a request whose wait passes T fails in
+    the caller's queue and never calls; one with T − D < wait ≤ T fails
+    *mid-call*, P(wait > T − D) − P(wait > T): the caller counts it as an
+    error, but the downstream still does the work. That share goes on
+    along the caller's sync edges as *abandoned* load, a separate class in
+    the flow (`Sim.abandoned`, by type, beside the live `Sim.queues`). It
+    takes capacity and queue space like any request and moves on through
+    further edges when served, but it never counts as throughput and its
+    drops or timeouts are not counted again. Each node reports the
+    abandoned work its servers did as `wastedRate`. Conservation counts
+    live requests only: offered = throughput + errors + change in live ΣN
   - async edges do not hold the thread, add nothing to D and their failures
     are not the caller's. Their traffic is otherwise accounted as today;
     fire-and-forget completion comes with the queue component
@@ -120,13 +131,16 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     S_eff later than in reality (steady-state rates are identical); D is
     the downstream's *mean* response, taken as fixed (no spread), so a
     caller whose D crosses its timeout flips from passing to failing
-    sharply; dropped calls fail fast, whereas a full Linux listen backlog
+    sharply. Combined with the one-tick lag, a caller deep in overload
+    whose queue wait is nearly FIFO can flip every tick between serving
+    and timing out everything (a period-2 cycle; its average is
+    plausible, the per-tick values are not); dropped calls fail fast, whereas a full Linux listen backlog
     silently drops SYNs and the client retries for seconds
 - **Queue state**: each node's N (by request type) is carried in
   `Sim.queues` between ticks as plain immutable data, so overload builds up
   over time and drains afterwards.
 - **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
-  downstreamErrorRate, utilization, queueDepth, p50, p99, cost,
+  downstreamErrorRate, wastedRate, utilization, queueDepth, p50, p99, cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R)}, plus system totals {offered,
   throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of

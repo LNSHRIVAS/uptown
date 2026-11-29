@@ -355,3 +355,73 @@ describe("synchronous calls", () => {
     expect(completed + failed + inSystem).toBeCloseTo(offered, 6);
   });
 });
+
+describe("abandoned calls", () => {
+  // The app gives up after 500 ms. Near its capacity its own queue wait
+  // varies, so some requests wait long enough that their db call (~180 ms)
+  // pushes them past the timeout mid-call: the app has already counted
+  // them as errors, but the db still does the work.
+  const impatientApp: ComponentSpec = {
+    ...wideApp,
+    id: "impatient",
+    timeoutMs: 500,
+  };
+  const patientDb: ComponentSpec = {
+    ...db,
+    id: "patient-db",
+    timeoutMs: 60_000,
+  };
+  const t = appCalls(patientDb, undefined, impatientApp);
+  const at = (rate: number) =>
+    runFor(t, 600, [{ to: "app", rates: { read: rate } }]);
+
+  it("a db slow enough that callers time out mid-call stays busy while goodput falls", () => {
+    const calm = at(33).snapshots.at(-1)!;
+    const busy = at(36).snapshots.at(-1)!;
+    const calmDb = metrics(calm, "db");
+    const busyDb = metrics(busy, "db");
+
+    // Calm: everything the app takes in completes; nothing is wasted.
+    expect(calm.totals.throughput).toBeCloseTo(33, 2);
+    expect(calmDb.wastedRate).toBeLessThan(0.01);
+
+    // Busy: a share of the db's work is for requests the app gave up on.
+    expect(busyDb.wastedRate).toBeGreaterThan(0.05 * busyDb.arrivalRate);
+    expect(busyDb.utilization).toBeGreaterThanOrEqual(calmDb.utilization);
+    // More offered, less delivered: the db's servers spend time on waste.
+    expect(busy.totals.throughput).toBeLessThan(calm.totals.throughput - 2);
+    expect(busyDb.servedRate + busyDb.wastedRate).toBeGreaterThan(
+      busy.totals.throughput + 3,
+    );
+    // Abandoned work is never throughput, and its failures are counted once,
+    // by the app, when it gave up.
+    expect(busy.totals.throughput).toBeCloseTo(busyDb.servedRate, 6);
+    expect(busyDb.errorRate).toBeLessThan(1e-6);
+    expect(busy.totals.errorRate).toBeCloseTo(
+      metrics(busy, "app").errorRate,
+      6,
+    );
+  });
+
+  it("requests are still conserved with abandoned load in flight", () => {
+    const { sim, snapshots } = at(36);
+    const dt = 1 / sim.config.ticksPerSecond;
+    let offered = 0;
+    let settledCount = 0;
+    for (const s of snapshots) {
+      offered += s.totals.offeredRate * dt;
+      settledCount += (s.totals.throughput + s.totals.errorRate) * dt;
+    }
+    const live = Object.values(sim.queues).reduce(
+      (sum, mix) => sum + mix.read + mix.write + mix.static,
+      0,
+    );
+    const abandoned = Object.values(sim.abandoned).reduce(
+      (sum, mix) => sum + mix.read + mix.write + mix.static,
+      0,
+    );
+    expect(abandoned).toBeGreaterThan(0);
+    // Abandoned requests in queues were already counted as errors.
+    expect(settledCount + live).toBeCloseTo(offered, 6);
+  });
+});

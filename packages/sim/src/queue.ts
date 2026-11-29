@@ -53,6 +53,12 @@ export interface QueueResult {
   readonly droppedRate: number;
   /** Requests per second whose wait plus downstream time passed the timeout. */
   readonly timedOutRate: number;
+  /**
+   * The part of timedOutRate that failed mid-call (T − D < wait ≤ T): the
+   * caller gave up after making its sync calls, so the downstreams still
+   * do the work. 0 when D = 0.
+   */
+  readonly abandonedRate: number;
   /** droppedRate + timedOutRate. */
   readonly errorRate: number;
   /** ρ = λ / capacity. Can exceed 1. */
@@ -224,11 +230,20 @@ export function serveQueue(input: QueueInput): QueueResult {
   // Requests leaving now whose wait plus downstream time passes the timeout
   // have failed: P(fifo + Exp(random) > T − D). For the steady state this is
   // e^(−(T − D)/Wq). With D = 0 the timeout covers the wait alone.
-  let timedOutShare: number;
-  if (fifoWaitMs >= waitBudgetMs) timedOutShare = 1;
-  else if (randomWaitMs > 0)
-    timedOutShare = Math.exp(-(waitBudgetMs - fifoWaitMs) / randomWaitMs);
-  else timedOutShare = 0;
+  //
+  // With D fixed, they split in two. Those that waited past T itself failed
+  // in the queue and never made their calls. The rest, T − D < wait ≤ T,
+  // failed mid-call: the caller gave up while the downstream still had the
+  // request, P(wait > T − D) − P(wait > T).
+  const waitExceeds = (limitMs: number) => {
+    if (fifoWaitMs >= limitMs) return 1;
+    if (randomWaitMs > 0)
+      return Math.exp(-(limitMs - fifoWaitMs) / randomWaitMs);
+    return 0;
+  };
+  const timedOutShare = waitExceeds(waitBudgetMs);
+  const midCallShare =
+    downstreamMs > 0 ? timedOutShare - waitExceeds(timeoutMs) : 0;
 
   const timedOutRate = outflowRate * timedOutShare;
   const droppedRate = dropped / dtSeconds;
@@ -237,6 +252,7 @@ export function serveQueue(input: QueueInput): QueueResult {
     servedRate: outflowRate - timedOutRate,
     droppedRate,
     timedOutRate,
+    abandonedRate: outflowRate * midCallShare,
     errorRate: droppedRate + timedOutRate,
     utilization,
     inSystem: nextInSystem,

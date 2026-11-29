@@ -125,6 +125,14 @@ export interface Sim {
    */
   readonly queues: Readonly<Record<string, TrafficMix>>;
   /**
+   * Abandoned requests at each node (waiting or in service), by request
+   * type, keyed by node id: their caller already gave up mid-call and
+   * counted them as errors, but this node still works on them. Kept apart
+   * from `queues`, which holds the live requests, so the books balance:
+   * offered = throughput + errors + change in the live requests in queues.
+   */
+  readonly abandoned: Readonly<Record<string, TrafficMix>>;
+  /**
    * R: the mean time a sync call to each node held its caller during the
    * last tick, ms, keyed by node id. Callers read it on the next tick (the
    * one-tick lag, see CLAUDE.md), because topological order serves them
@@ -136,12 +144,22 @@ export interface Sim {
 /** One node's metrics for one tick. */
 export interface NodeMetrics {
   readonly nodeId: string;
-  /** λ: total inbound rate, req/s. */
+  /** λ: total inbound rate, req/s, abandoned load included. */
   readonly arrivalRate: number;
-  /** Rate completed and forwarded downstream, req/s. */
+  /** Rate of live requests completed in time and forwarded downstream, req/s. */
   readonly servedRate: number;
-  /** Rate that failed at this node (dropped or timed out), req/s. */
+  /**
+   * Rate of live requests that failed at this node, req/s: dropped, timed
+   * out in the queue, or timed out mid-call (the node gave up while its
+   * sync calls were still running; those calls go on as abandoned load).
+   */
   readonly errorRate: number;
+  /**
+   * Rate of abandoned requests this node's servers worked on (served or
+   * timed out), req/s: work for requests whose caller already gave up.
+   * It uses capacity like any other request but is never throughput.
+   */
+  readonly wastedRate: number;
   /**
    * Rate of this node's sync calls that failed further downstream, req/s.
    * Those requests fail for this node's callers too, but the system totals
