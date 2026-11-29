@@ -22,7 +22,8 @@ import {
 } from "./types";
 import { createRng } from "./rng";
 import { serveQueue } from "./queue";
-import { callShares, routeServed } from "./routing";
+import { callShares, carries, routeServed } from "./routing";
+import { TopologyError } from "./topology";
 
 /** Builds a simulation at tick 0. Throws TopologyError for an invalid or cyclic topology. */
 export function createSim(topology: Topology, config: SimConfigInput): Sim {
@@ -64,6 +65,32 @@ export function createSim(topology: Topology, config: SimConfigInput): Sim {
       ),
     ),
   });
+}
+
+/** Whether a node is down: flagged down, or running no instances. */
+export function isDown(node: NodeInstance): boolean {
+  return node.down === true || node.instances === 0;
+}
+
+/**
+ * Marks a node down (or back up) from the next tick on, for outages and
+ * recoveries during a run. Returns a new Sim; the old one is unchanged.
+ * The queue state carries over: a node that goes down loses what it held
+ * on its next tick. A node with 0 instances stays down either way.
+ */
+export function setNodeDown(sim: Sim, nodeId: string, down: boolean): Sim {
+  if (!sim.topology.nodes.some((n) => n.id === nodeId)) {
+    throw new TopologyError(`Cannot mark unknown node "${nodeId}" down`);
+  }
+  const topology: Topology = Object.freeze({
+    ...sim.topology,
+    nodes: Object.freeze(
+      sim.topology.nodes.map((n) =>
+        n.id === nodeId ? Object.freeze({ ...n, down }) : n,
+      ),
+    ),
+  });
+  return Object.freeze({ ...sim, topology });
 }
 
 /**
@@ -136,7 +163,22 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     )
       continue; // order comes from topology
 
-    const edges = outgoing.get(id) ?? [];
+    const allEdges = outgoing.get(id) ?? [];
+    // A health-checking node (a load balancer) only routes to targets that
+    // are up; the weights re-split over them. Other nodes send regardless.
+    const edges = node.spec.healthChecks
+      ? allEdges.filter((e) => {
+          const target = nodesById.get(e.to);
+          return target !== undefined && !isDown(target);
+        })
+      : allEdges;
+    // Types some edge accepts but whose accepting targets are all down:
+    // nowhere to send them, so they fail here (a 503 from the balancer).
+    const unroutable = REQUEST_TYPES.filter(
+      (t) =>
+        allEdges.some((e) => carries(e, t)) &&
+        !edges.some((e) => carries(e, t)),
+    );
     const queued = sim.queues[id] ?? emptyMix();
     const queuedAbandoned = sim.abandoned[id] ?? emptyMix();
     // Of the requests at the node, the share that calls each edge. Sync
@@ -157,14 +199,26 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
         isSync(edge) ? sum + shares[i]! * (sim.responseMs[edge.to] ?? 0) : sum,
       0,
     );
-    const downstreamMs = Math.min(node.spec.timeoutMs, syncCallMs);
+    const downstreamMs = isDown(node)
+      ? 0
+      : Math.min(node.spec.timeoutMs, syncCallMs);
 
-    const result = serveNode(
-      node,
-      { live: arrival, abandoned: abandonedArrival },
-      { live: queued, abandoned: queuedAbandoned },
-      downstreamMs,
-      dtSeconds,
+    const result = withUnroutableFailed(
+      isDown(node)
+        ? serveDownNode(
+            node,
+            { live: arrival, abandoned: abandonedArrival },
+            { live: queued, abandoned: queuedAbandoned },
+            dtSeconds,
+          )
+        : serveNode(
+            node,
+            { live: arrival, abandoned: abandonedArrival },
+            { live: queued, abandoned: queuedAbandoned },
+            downstreamMs,
+            dtSeconds,
+          ),
+      unroutable,
     );
     queues[id] = result.atNode.live;
     abandoned[id] = result.atNode.abandoned;
@@ -350,6 +404,68 @@ function meanP50(paths: PathLatency): number {
 
 function emptyMix(): Record<RequestType, number> {
   return { read: 0, write: 0, static: 0 };
+}
+
+/** What serving one node for one tick produced (see serveNode). */
+type NodeResult = ReturnType<typeof serveNode>;
+
+/**
+ * A down node serves nothing. Every live request that arrives fails at once
+ * (connection refused), and so does every live request it held: those are
+ * lost as it goes down. Abandoned load just stops, as its callers already
+ * counted it. A call to it returns at once, so it holds no caller's thread.
+ */
+function serveDownNode(
+  node: NodeInstance,
+  arrival: Flows,
+  queued: Flows,
+  dtSeconds: number,
+): NodeResult {
+  const { spec, instances } = node;
+  const empty = Object.freeze(emptyMix());
+  return {
+    served: emptyMix(),
+    midCall: emptyMix(),
+    abandonedOnward: emptyMix(),
+    atNode: { live: empty, abandoned: empty },
+    responseMs: 0,
+    metrics: Object.freeze({
+      nodeId: node.id,
+      arrivalRate: sumMix(arrival.live) + sumMix(arrival.abandoned),
+      servedRate: 0,
+      errorRate: sumMix(arrival.live) + sumMix(queued.live) / dtSeconds,
+      wastedRate: 0,
+      utilization: 0,
+      queueDepth: 0,
+      p50Ms: 0,
+      p99Ms: 0,
+      costPerHour: instances * spec.costPerInstanceHour,
+      downstreamMs: 0,
+      effectiveServiceMs: spec.serviceTimeMs,
+      responseMs: 0,
+    }),
+  };
+}
+
+/**
+ * Fails, at the node, the live requests it served of types it has nowhere
+ * to send (a health-checking node whose targets for them are all down).
+ */
+function withUnroutableFailed(
+  result: NodeResult,
+  unroutable: readonly RequestType[],
+): NodeResult {
+  if (unroutable.length === 0) return result;
+  const failed = unroutable.reduce((sum, t) => sum + result.served[t], 0);
+  return {
+    ...result,
+    served: mapMix((t) => (unroutable.includes(t) ? 0 : result.served[t])),
+    metrics: Object.freeze({
+      ...result.metrics,
+      servedRate: result.metrics.servedRate - failed,
+      errorRate: result.metrics.errorRate + failed,
+    }),
+  };
 }
 
 /** A node's live and abandoned requests, by type. */

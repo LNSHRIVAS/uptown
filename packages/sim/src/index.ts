@@ -15,7 +15,7 @@ export {
   type RequestMix,
 } from "./clients";
 export { componentSpecFromContent } from "./content";
-export { createSim, run, step } from "./engine";
+export { createSim, isDown, run, setNodeDown, step } from "./engine";
 export {
   latencyPercentileMs,
   sakasegawaWaitMs,
@@ -26,7 +26,7 @@ export {
   type QueueResult,
 } from "./queue";
 export { reportHeader, reportRow } from "./report";
-export { carries, routeServed } from "./routing";
+export { callShares, carries, routeServed, weightOf } from "./routing";
 export {
   parseScenario,
   runScenario,

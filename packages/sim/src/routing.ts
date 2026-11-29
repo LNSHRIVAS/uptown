@@ -21,7 +21,10 @@ export function weightOf(edge: Edge): number {
 
 /** Total weight of the edges that accept a request type (0 if none does). */
 function acceptingWeight(edges: readonly Edge[], type: RequestType): number {
-  return edges.reduce((sum, e) => (carries(e, type) ? sum + weightOf(e) : sum), 0);
+  return edges.reduce(
+    (sum, e) => (carries(e, type) ? sum + weightOf(e) : sum),
+    0,
+  );
 }
 
 /**
