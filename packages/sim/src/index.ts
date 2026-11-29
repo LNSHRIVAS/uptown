@@ -97,3 +97,20 @@ export {
 export { TopologyError, topologicalOrder, validateTopology } from "./topology";
 export { TrafficError, validateTraffic } from "./traffic";
 export * from "./types";
+export {
+  busiestRoutine,
+  clockLabel,
+  clockMinutes,
+  routineDensity,
+  routineRates,
+  ScheduleError,
+  serviceVisitsFromContent,
+  simSecondsAt,
+  townDayFromContent,
+  townMinute,
+  townRate,
+  townRateCurve,
+  type Routine,
+  type ServiceVisits,
+  type TownDay,
+} from "./schedule";
