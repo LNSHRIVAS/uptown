@@ -46,6 +46,10 @@ tables have their indexes:
 "indexed": false
 ```
 
+A server node may drop requests that waited past its timeout before working
+on them (rack-timeout's wait_timeout, a player upgrade; off by default):
+`"dropStaleRequests": true`.
+
 `events` (`{ "atSeconds": 40, "node": "app3", "down": true }`) mark nodes down
 or back up during the run; `{ "atSeconds": 90, "node": "db", "indexed": true }`
 adds the index.

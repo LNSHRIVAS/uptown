@@ -156,8 +156,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     occupancy, (own work + inCall) / c. inCall is thread occupancy, not a
     copy of the request. When D changes, N carries over and maps to a new
     ρe; own work keeps draining at its rate. Every request leaving own work
-    is taken to hold its thread for D, including one that timed out in the
-    queue (the same simplification as for its share of S_eff)
+    holds its thread for D, including one that timed out in the queue:
+    the node still works on it and makes its calls (see stale requests)
   - the response a caller sees from node j is
     R_j = (1 − dropShare_j) × (S_eff,j + min(Wq_j, T_j)): dropped calls are
     rejected at once (fail fast), the rest hold the caller for S_eff plus
@@ -178,23 +178,35 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     fail_j = own_j + (1 − own_j) × Σ_sync f_e × fail_to(e). System totals
     count each failure once, where it happened, so requests are conserved:
     offered = throughput + errors + change in ΣN (inCall is not in ΣN)
-  - abandoned calls: with D fixed, a request whose wait passes T fails in
-    the caller's queue and never calls; one with T − D < wait ≤ T fails
-    *mid-call*, P(wait > T − D) − P(wait > T): the caller counts it as an
-    error, but the downstream still does the work. That share goes on
-    along the caller's sync edges as *abandoned* load, a separate class in
+  - stale requests and abandoned calls: with D fixed, a request whose wait
+    passes T − D fails, P(wait > T − D): its client counts it as an error,
+    once, at this node. But the node still works on it, whether it waited
+    past T itself or failed mid-call (T − D < wait ≤ T), because it does
+    not know its client gave up: Heroku's router answers H12 after 30 s
+    and "your application will continue to work on the request" (Heroku
+    Dev Center, Request Timeout). So it takes S and its thread for S_eff,
+    the time the capacity already charges it, and its calls go on along
+    the node's edges as *abandoned* load, a separate class in
     the flow (`Sim.abandoned`, by type, beside the live `Sim.queues`). It
     takes capacity and queue space like any request and moves on through
     further edges when served, but it never counts as throughput and its
     drops or timeouts are not counted again. Each node reports the
-    abandoned work its servers did as `wastedRate`. Conservation counts
+    abandoned work its servers did as `wastedRate`. With
+    `dropStaleRequests` (rack-timeout's wait_timeout, off by default: a
+    player upgrade) a node drops a request that waited past T before
+    working on it. The flow models that as a queue bounded in time: it
+    holds at most what can start within T, c × T / S_eff (at least one
+    slot), and what does not fit is turned away at no cost, as a drop
+    (the same rates as dropping it at the head when found stale; the
+    client is told at once here, though really it waited T). Stale
+    requests then never reach the downstreams, and the backlog left after
+    an overload is at most T deep, so it recovers sooner. Conservation counts
     live requests only: offered = throughput + errors + change in live ΣN
   - async edges do not hold the thread, add nothing to D and their failures
     are not the caller's (see "Async edges and jobs")
   - simplifications: D is the downstream's *mean* response, taken as
     fixed (no spread), so a caller whose D crosses its timeout flips from
-    passing to failing sharply (see Known issues for what this does with
-    the one-tick lag); dropped calls fail fast, whereas a full Linux listen
+    passing to failing sharply; dropped calls fail fast, whereas a full Linux listen
     backlog silently drops SYNs and the client retries for seconds
 - **Async edges and jobs**: a live request routed along an async edge is
   *answered* at the caller: it counts as throughput there (`completedRate`,
@@ -362,24 +374,12 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   `reason`. A node may set its own `hitRate` the same way
   (`{"value": 0.9, "reason": "..."}`), its `queries`
   (`{"read": {"counts": {"pk-lookup": 0.6, "unindexed-scan": 0.8},
-  "reason": "..."}}`) and `indexed`. Edges take `filter`, `mode` and
+  "reason": "..."}}`), `indexed` and `dropStaleRequests`. Edges take `filter`, `mode` and
   `weight`; `events` mark nodes down or up, or add or drop their indexes,
   at a time. The CLI adds job columns (jobs/s, backlog, age s) when a
   scenario has an async edge or a broker.
 
 ## Known issues
-
-- **Period-2 flicker deep in overload.** D is a fixed mean read with a
-  one-tick lag, so a caller whose queue wait is nearly FIFO and close to
-  T − D can alternate every tick: one tick it serves and loads its
-  downstream, which raises R; the next its requests all time out in the
-  queue and never call, which lowers R again. The average is plausible,
-  the per-tick values are not. Example: an app (8 threads, S = 20 ms,
-  T = 1 s, queue 50) calling a database (2 threads, S = 50 ms) at 80 req/s
-  alternates between ~0 and ~63 req/s served (mean 31). Two-phase callers
-  did not change it. None of the shipped scenarios shows it. Possible
-  fixes: model the downstream time as random (smooths the timeout cliff)
-  or damp R.
 
 - **Timeouts see only the mean downstream time.** A node checks its
   timeout against D, the *mean* over all of its calls, so a slow path can
