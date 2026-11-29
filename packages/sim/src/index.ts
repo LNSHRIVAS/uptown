@@ -25,7 +25,9 @@ export {
   isDown,
   run,
   setNodeDown,
+  setNodeDropStale,
   setNodeIndexed,
+  setNodeInstances,
   step,
 } from "./engine";
 export {

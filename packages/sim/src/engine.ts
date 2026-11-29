@@ -133,10 +133,55 @@ export function setNodeIndexed(
   return patchNode(sim, nodeId, { indexed }, "index", "");
 }
 
+/**
+ * Sets how many instances a node runs, from the next tick on: the player's
+ * "add a server" or "remove one". A whole number ≥ 0; 0 takes the node
+ * down (isDown) and it bills nothing. Returns a new Sim; the old one is
+ * unchanged. The queue state carries over: a backlog built up on too few
+ * servers drains at the new capacity, and one held on more servers than
+ * remain waits for the ones left.
+ */
+export function setNodeInstances(
+  sim: Sim,
+  nodeId: string,
+  instances: number,
+): Sim {
+  if (!Number.isInteger(instances) || instances < 0) {
+    throw new TopologyError(
+      `Node "${nodeId}" must have a whole number of instances ≥ 0, got ${instances}`,
+    );
+  }
+  return patchNode(sim, nodeId, { instances }, "resize", "");
+}
+
+/**
+ * Turns dropping stale requests on (or off) for a node, from the next tick
+ * on: the player's rack-timeout (ComponentSpec.dropStaleRequests). The node's
+ * spec is copied with the setting, so other nodes of the same component keep
+ * theirs. Returns a new Sim; the old one is unchanged. Requests it already
+ * holds stay; with the setting on, the share that cannot start within the
+ * timeout is turned away from the next tick.
+ */
+export function setNodeDropStale(
+  sim: Sim,
+  nodeId: string,
+  dropStaleRequests: boolean,
+): Sim {
+  return patchNode(
+    sim,
+    nodeId,
+    (n) => ({ spec: Object.freeze({ ...n.spec, dropStaleRequests }) }),
+    "configure",
+    "",
+  );
+}
+
 function patchNode(
   sim: Sim,
   nodeId: string,
-  patch: Pick<NodeInstance, "down" | "indexed">,
+  patch:
+    | Partial<Pick<NodeInstance, "down" | "indexed" | "instances">>
+    | ((node: NodeInstance) => Pick<NodeInstance, "spec">),
   verb: string,
   suffix: string,
 ): Sim {
@@ -149,7 +194,12 @@ function patchNode(
     ...sim.topology,
     nodes: Object.freeze(
       sim.topology.nodes.map((n) =>
-        n.id === nodeId ? Object.freeze({ ...n, ...patch }) : n,
+        n.id === nodeId
+          ? Object.freeze({
+              ...n,
+              ...(typeof patch === "function" ? patch(n) : patch),
+            })
+          : n,
       ),
     ),
   });
