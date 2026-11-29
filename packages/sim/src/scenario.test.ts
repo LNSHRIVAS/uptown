@@ -1,3 +1,5 @@
+import cascadeCacheDown from "@uptown/content/scenarios/database-cascade-cache-down.json";
+import cascadeCache from "@uptown/content/scenarios/database-cascade-cache.json";
 import cascade from "@uptown/content/scenarios/database-cascade.json";
 import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
@@ -83,6 +85,24 @@ describe("parseScenario", () => {
     expect(db?.spec.concurrencyPerInstance).toBe(2);
     expect(db?.spec.timeoutMs).toBe(app?.spec.timeoutMs);
     expect(app?.spec.serviceTimeMs).toBe(200);
+  });
+
+  it("reads a node's own hit rate, which needs a source or reason", () => {
+    const nodes = (hitRate: unknown) => ({
+      ...ok,
+      nodes: [{ id: "app", component: "cache", hitRate }],
+    });
+    const scenario = parseScenario(
+      nodes({ value: 0.5, reason: "test: a cold cache" }),
+    );
+    expect(scenario.topology.nodes[0]?.hitRate).toBe(0.5);
+    expect(scenario.topology.nodes[0]?.spec.hitRate).toBe(0.93);
+    expect(() => parseScenario(nodes({ value: 0.5 }))).toThrow(
+      /hitRate needs a "source" or "reason"/,
+    );
+    expect(() => parseScenario(nodes({ value: 1.2, reason: "test" }))).toThrow(
+      /hitRate between 0 and 1/,
+    );
   });
 
   it("rejects an override without a source or reason, or of an unknown number", () => {
@@ -391,6 +411,119 @@ describe("database-cascade", () => {
     expect(end.totals.throughput).toBeCloseTo(39, 1);
     expect(end.totals.errorRate).toBeLessThan(1e-6);
     expect(node(170, "app1", fast).utilization).toBeLessThan(0.9);
+  });
+});
+
+describe("database-cascade-cache: the same setup with a cache in front of the database", () => {
+  const before = secondsOf(cascade);
+  const after = secondsOf(cascadeCache);
+  const node = (s: Snapshot[], t: number, id: string): NodeMetrics =>
+    s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+  const apps = ["app1", "app2", "app3"];
+  // Reads 90%, hit rate 0.93: the database sees 0.9 × 0.07 + 0.1 of the traffic.
+  const missShare = 0.9 * (1 - 0.93) + 0.1;
+
+  it("is the before run plus a cache: same clients, same database, apps call the cache", () => {
+    expect(cascadeCache.clients).toEqual(cascade.clients);
+    expect(cascadeCache.nodes.find((n) => n.id === "db")).toEqual(
+      cascade.nodes.find((n) => n.id === "db"),
+    );
+    const scenario = parseScenario(cascadeCache);
+    for (const id of apps) {
+      expect(scenario.topology.edges).toContainEqual({ from: id, to: "cache" });
+      expect(scenario.topology.edges).not.toContainEqual({
+        from: id,
+        to: "db",
+      });
+    }
+    expect(scenario.topology.edges).toContainEqual({ from: "cache", to: "db" });
+  });
+
+  it("serves the whole peak without errors, where the before run melts", () => {
+    const end = after.at(-1)!;
+    expect(end.totals.throughput).toBeCloseTo(39, 1);
+    for (const s of after) expect(s.totals.errorRate).toBeLessThan(1e-6);
+    expect(before.at(-1)!.totals.throughput).toBeLessThan(25);
+    expect(before.at(-1)!.totals.errorRate).toBeGreaterThan(5);
+  });
+
+  it("keeps the app queues near empty", () => {
+    for (const s of after) {
+      for (const id of apps) {
+        expect(s.nodes.find((n) => n.nodeId === id)!.queueDepth).toBeLessThan(
+          10,
+        );
+      }
+    }
+    expect(node(before, 180, "app1").queueDepth).toBeGreaterThan(200);
+  });
+
+  it("drops the database's utilization in proportion to the misses", () => {
+    // At 20 s both runs are healthy and offer the same load, so the ratio
+    // is the share of traffic that still reaches the database.
+    const ratio =
+      node(after, 20, "db").utilization / node(before, 20, "db").utilization;
+    expect(ratio).toBeCloseTo(missShare, 2);
+    expect(node(after, 20, "db").arrivalRate).toBeCloseTo(
+      missShare * after[19]!.totals.offeredRate,
+      1,
+    );
+    const peak = (s: Snapshot[]) =>
+      Math.max(
+        ...s.map((x) => x.nodes.find((n) => n.nodeId === "db")!.utilization),
+      );
+    expect(peak(after)).toBeLessThan(0.2);
+    expect(peak(before)).toBeGreaterThan(0.7);
+  });
+
+  it("cuts each app thread's time: hits answer in the cache's 0.7 ms", () => {
+    const cache = node(after, 170, "cache");
+    const db = node(after, 170, "db");
+    expect(cache.completedRate).toBeCloseTo(0.9 * 0.93 * 39, 1);
+    // R_cache = 0.7 ms + the misses' share of the database's response.
+    expect(cache.responseMs).toBeCloseTo(0.7 + missShare * db.responseMs, 1);
+    expect(cache.responseMs).toBeLessThan(10);
+    for (const id of apps) {
+      expect(node(after, 170, id).downstreamMs).toBeCloseTo(
+        cache.responseMs,
+        1,
+      );
+      expect(node(after, 170, id).effectiveServiceMs).toBeLessThan(210);
+      expect(node(before, 110, id).effectiveServiceMs).toBeGreaterThan(290);
+    }
+  });
+});
+
+describe("database-cascade-cache-down", () => {
+  const seconds = secondsOf(cascadeCacheDown);
+  const node = (t: number, id: string): NodeMetrics =>
+    seconds[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+
+  it("with the cache down every read goes to the database and the app servers saturate", () => {
+    expect(node(129, "db").arrivalRate).toBeLessThan(7);
+    expect(node(140, "cache").down).toBe(true);
+    expect(node(140, "cache").errorRate).toBe(0);
+    // The bypassed cache hands everything that reaches it to the database.
+    expect(node(140, "db").arrivalRate).toBeCloseTo(
+      node(140, "cache").arrivalRate,
+      6,
+    );
+    expect(node(140, "cache").completedRate).toBe(0);
+    expect(node(140, "app1").effectiveServiceMs).toBeGreaterThan(290);
+    expect(node(159, "app1").queueDepth).toBeGreaterThan(
+      node(130, "app1").queueDepth + 50,
+    );
+    expect(seconds[158]!.totals.errorRate).toBeGreaterThan(0.5);
+  });
+
+  it("when the cache returns the servers drain the backlog with no errors", () => {
+    expect(node(165, "cache").down).toBe(false);
+    expect(seconds[164]!.totals.throughput).toBeGreaterThan(41);
+    for (const s of seconds.slice(162))
+      expect(s.totals.errorRate).toBeLessThan(1e-6);
+    expect(node(240, "app1").queueDepth).toBeLessThan(
+      node(165, "app1").queueDepth / 3,
+    );
   });
 });
 
