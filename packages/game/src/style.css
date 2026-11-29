@@ -238,13 +238,6 @@ h2 {
   font-size: 0.85rem;
   cursor: pointer;
 }
-/* A node's tooltip opens beside its label, towards the middle of the view. */
-.node-label[data-side="right"] .node-tooltip {
-  left: calc(100% + 8px);
-}
-.node-label[data-side="left"] .node-tooltip {
-  right: calc(100% + 8px);
-}
 /* Narrow windows: the HUD moves to a row along the bottom. */
 @media (max-width: 760px) {
   .hud {

@@ -1,5 +1,6 @@
 // Scenario → scene layout: columns by depth, rows by callers, scenario
 // positions, cables, instance units and the camera fit.
+import { townTheme } from "./town/townTheme";
 import { describe, expect, it } from "vitest";
 import type { DataCenterMap, MapEdge, MapNode } from "../worker-api";
 import {
@@ -15,6 +16,10 @@ import {
   screenOffset,
   toPlan,
   toWorld,
+  floorTiles,
+  groundAt,
+  nodeExtent,
+  tooltipPlacement,
   type Cable,
   type PlanPoint,
 } from "./layout";
@@ -162,14 +167,19 @@ describe("layoutScene", () => {
     expect(new Set(apps.map((n) => n.u.toFixed(6))).size).toBe(1);
     const vs = apps.map((n) => n.v).sort((a, b) => a - b);
     expect(vs[1]! - vs[0]!).toBeCloseTo(vs[2]! - vs[1]!);
-    // On screen: one column is straight up and down, the flow straight across.
-    const screen = apps.map((n) => screenOffset({ x: n.x, y: 0, z: n.z }));
-    expect(new Set(screen.map((p) => p.right.toFixed(6))).size).toBe(1);
-    const lb = layout.nodes.find((n) => n.id === "lb")!;
-    const db = layout.nodes.find((n) => n.id === "db")!;
-    expect(screenOffset({ x: lb.x, y: 0, z: lb.z }).down).toBeCloseTo(
-      screenOffset({ x: db.x, y: 0, z: db.z }).down,
-    );
+    // On screen, as in the town's diorama: the flow runs down to the
+    // right, a column down to the left.
+    const on = (n: { x: number; z: number }) =>
+      screenOffset({ x: n.x, y: 0, z: n.z });
+    const lb = on(layout.nodes.find((n) => n.id === "lb")!);
+    const db = on(layout.nodes.find((n) => n.id === "db")!);
+    expect(db.right).toBeGreaterThan(lb.right);
+    expect(db.down).toBeGreaterThan(lb.down);
+    const [first, , last] = [...apps]
+      .sort((a, b) => a.v - b.v)
+      .map((n) => on(n));
+    expect(last!.right).toBeLessThan(first!.right);
+    expect(last!.down).toBeGreaterThan(first!.down);
   });
 
   it("puts every node on a corner of the floor grid, which runs along the cables", () => {
@@ -280,14 +290,41 @@ describe("layoutScene", () => {
 });
 
 describe("plan and world", () => {
-  it("round-trips, and turns the plan 45° onto the floor", () => {
+  it("round-trips, and lays the plan along the world's axes", () => {
     const p = { u: 3, v: -2 };
     const back = toPlan(toWorld(p));
     expect(back.u).toBeCloseTo(3);
     expect(back.v).toBeCloseTo(-2);
-    const w = toWorld({ u: Math.SQRT2, v: 0 });
-    expect(w.x).toBeCloseTo(1);
-    expect(w.z).toBeCloseTo(-1);
+    expect(toWorld({ u: 2, v: 1 }, 0.5)).toEqual({ x: 2, y: 0.5, z: 1 });
+  });
+
+  it("sees the room at the town's angle", () => {
+    expect(theme.camera.direction).toEqual(townTheme.camera.direction);
+  });
+
+  it("finds the ground point under any screen offset", () => {
+    for (const p of [
+      { x: 3, y: 0, z: -2 },
+      { x: -5, y: 0, z: 7 },
+    ]) {
+      const s = screenOffset(p);
+      const g = groundAt(s.right, s.down);
+      expect(g.x).toBeCloseTo(p.x);
+      expect(g.z).toBeCloseTo(p.z);
+    }
+  });
+});
+
+describe("floorTiles", () => {
+  it("lays one tile per cell in a checker, the same every time", () => {
+    const cell = theme.grid.cellSize;
+    const tiles = floorTiles(4 * cell, 2 * cell);
+    expect(tiles).toHaveLength(8);
+    expect(floorTiles(4 * cell, 2 * cell)).toEqual(tiles);
+    expect(tiles[0]).toMatchObject({ x: -1.5 * cell, z: -0.5 * cell });
+    // Neighbours differ in base colour; every tile is a #rrggbb colour.
+    expect(tiles[0]!.color).not.toBe(tiles[1]!.color);
+    for (const t of tiles) expect(t.color).toMatch(/^#[0-9a-f]{6}$/);
   });
 });
 
@@ -562,3 +599,55 @@ function hue(hex: string): number | null {
         : (r! - g!) / d + 4;
   return (h * 60 + 360) % 360;
 }
+
+describe("tooltipPlacement", () => {
+  const viewport = { width: 1000, height: 700 };
+  const tip = { width: 200, height: 110 };
+  const overlaps = (
+    a: { left: number; top: number; right: number; bottom: number },
+    b: { left: number; top: number; right: number; bottom: number },
+  ) =>
+    a.left < b.right &&
+    b.left < a.right &&
+    a.top < b.bottom &&
+    b.top < a.bottom;
+
+  it("never covers the node it describes, wherever the node is", () => {
+    for (let x = 0; x <= 960; x += 40) {
+      for (let y = 0; y <= 660; y += 60) {
+        const node = { left: x, top: y, right: x + 40, bottom: y + 40 };
+        const p = tooltipPlacement(node, tip, viewport);
+        const rect = {
+          left: p.left,
+          top: p.top,
+          right: p.left + tip.width,
+          bottom: p.top + tip.height,
+        };
+        expect(overlaps(rect, node), `node at ${x}, ${y}`).toBe(false);
+      }
+    }
+  });
+
+  it("prefers the right, then the left, staying on screen", () => {
+    const mid = { left: 400, top: 300, right: 460, bottom: 380 };
+    expect(tooltipPlacement(mid, tip, viewport)).toMatchObject({
+      side: "right",
+      left: 472,
+    });
+    const edge = { left: 880, top: 300, right: 940, bottom: 380 };
+    const p = tooltipPlacement(edge, tip, viewport);
+    expect(p.side).toBe("left");
+    expect(p.left + tip.width).toBeLessThanOrEqual(edge.left);
+  });
+});
+
+describe("nodeExtent", () => {
+  it("covers every drawn unit and the label above them", () => {
+    const one = nodeExtent("server", 1);
+    const four = nodeExtent("server", 4);
+    const span = (e: typeof one) =>
+      Math.max(e.max.x - e.min.x, e.max.z - e.min.z);
+    expect(span(four)).toBeGreaterThan(span(one));
+    expect(one.max.y).toBeGreaterThan(instanceUnits("server", 1).top);
+  });
+});

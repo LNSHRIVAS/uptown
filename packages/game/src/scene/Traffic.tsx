@@ -6,7 +6,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import { CircleGeometry, InstancedMesh, Object3D } from "three";
-import type { SceneLayout } from "./layout";
+import { facingCamera, type SceneLayout } from "./layout";
 import type { LiveRef } from "./live";
 import { softDisc } from "./textures";
 import { theme } from "./theme";
@@ -47,8 +47,8 @@ export function Traffic({
   const haloGeometry = useMemo(
     () =>
       new CircleGeometry(tr.haloRadius, 20)
-        .rotateX(-Math.atan(Math.SQRT1_2))
-        .rotateY(Math.PI / 4),
+        .rotateX(facingCamera().x)
+        .rotateY(facingCamera().y),
     [tr.haloRadius],
   );
 

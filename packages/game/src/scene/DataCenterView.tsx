@@ -8,12 +8,20 @@
 // the floating panels leave free, and fits again when a panel opens or
 // closes. The layout comes from scene/layout.ts, every look
 // from scene/theme.ts and every mapping from scene/visuals.ts.
-import { Grid, Line, MapControls } from "@react-three/drei";
+import { Line, MapControls } from "@react-three/drei";
+import { Color, Matrix4, type InstancedMesh } from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from "react";
 import { useUi } from "../store";
 import {
   clampTarget,
+  floorTiles,
   fitView,
   insetsFrom,
   ISO_DIRECTION,
@@ -118,10 +126,10 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
           position={[nodesCentre.x, 0, nodesCentre.z]}
         />
       </directionalLight>
-      {/* The floor and its grid lie along the plan (turned 45° on the
-          world), so the cables run along the grid lines. */}
-      <group position={[centre.x, 0, centre.z]} rotation={[0, Math.PI / 4, 0]}>
+      {/* The floor lies along the plan, which lies along the world. */}
+      <group position={[centre.x, 0, centre.z]}>
         <Room width={floor.width} depth={floor.depth} />
+        <Tiles width={floor.width} depth={floor.depth} />
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
@@ -133,20 +141,8 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
           }}
         >
           <planeGeometry args={[floor.width, floor.depth]} />
-          <meshStandardMaterial color={theme.colors.ground} roughness={1} />
+          <meshStandardMaterial color={theme.room.grout} roughness={1} />
         </mesh>
-        <Grid
-          args={[floor.width, floor.depth]}
-          position={[0, 0.004, 0]}
-          cellSize={theme.grid.cellSize}
-          sectionSize={theme.grid.cellSize}
-          cellThickness={theme.grid.cellThickness}
-          sectionThickness={theme.grid.cellThickness}
-          cellColor={theme.colors.gridCell}
-          sectionColor={theme.colors.gridCell}
-          fadeDistance={1e4}
-          fadeStrength={0}
-        />
       </group>
       {layout.cables.map((cable, i) => (
         <CableLine key={i} cable={cable} />
@@ -161,9 +157,10 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
 
 /**
  * The room round the floor, in the floor's frame (x along the plan's u,
- * z along v, the camera looking towards −v): a plinth under the floor,
- * low walls along the back (−v) and both sides, with a cream top and a
- * terracotta skirting. The front is open, a cut-away.
+ * z along v; the camera looks from +x +z): a plinth under the floor and
+ * low walls along the two back sides (−u and −v), with a cream top and a
+ * terracotta skirting. The two front sides are open, a cut-away, like
+ * the town's diorama.
  */
 function Room({
   width,
@@ -176,14 +173,15 @@ function Room({
   const t = r.wallThickness;
   const h = r.wallHeight;
   const walls: { at: [number, number]; size: [number, number] }[] = [
-    { at: [0, -depth / 2 - t / 2], size: [width + 2 * t, t] },
+    // Back right on screen: along u, behind the first row.
+    { at: [-t / 2, -depth / 2 - t / 2], size: [width + t, t] },
+    // Back left: along v, behind the first column.
     { at: [-width / 2 - t / 2, 0], size: [t, depth] },
-    { at: [width / 2 + t / 2, 0], size: [t, depth] },
   ];
   return (
     <>
-      <mesh position={[0, -r.plinth / 2 - 0.002, (t / 2) * 0]} receiveShadow>
-        <boxGeometry args={[width + 2 * t, r.plinth, depth + t]} />
+      <mesh position={[-t / 2, -r.plinth / 2 - 0.002, -t / 2]} receiveShadow>
+        <boxGeometry args={[width + t, r.plinth, depth + t]} />
         <meshStandardMaterial color={r.plinthColor} roughness={1} />
       </mesh>
       {walls.map((w, k) => (
@@ -203,6 +201,49 @@ function Room({
         </group>
       ))}
     </>
+  );
+}
+
+/**
+ * The floor's tiles, one instanced box per cell over the grout, in a warm
+ * checker (floorTiles in layout.ts). They take no pointer events: the
+ * plane under them does.
+ */
+function Tiles({
+  width,
+  depth,
+}: {
+  readonly width: number;
+  readonly depth: number;
+}) {
+  const tiles = useMemo(() => floorTiles(width, depth), [width, depth]);
+  const ref = useRef<InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (mesh === null) return;
+    const m = new Matrix4();
+    const c = new Color();
+    tiles.forEach((tile, i) => {
+      m.makeTranslation(tile.x, theme.room.tileThickness / 2, tile.z);
+      mesh.setMatrixAt(i, m);
+      c.set(tile.color);
+      mesh.setColorAt(i, c);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
+  }, [tiles]);
+  const size = theme.grid.cellSize - theme.room.tileGap;
+  return (
+    <instancedMesh
+      key={tiles.length}
+      ref={ref}
+      args={[undefined, undefined, tiles.length]}
+      receiveShadow
+      raycast={() => null}
+    >
+      <boxGeometry args={[size, theme.room.tileThickness, size]} />
+      <meshStandardMaterial roughness={0.75} />
+    </instancedMesh>
   );
 }
 

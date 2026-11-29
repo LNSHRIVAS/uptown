@@ -17,7 +17,12 @@ import {
   Object3D,
 } from "three";
 import { useUi } from "../store";
-import { instanceUnits, toWorld, type PlacedNode } from "./layout";
+import {
+  facingCamera,
+  instanceUnits,
+  toWorld,
+  type PlacedNode,
+} from "./layout";
 import type { LiveRef } from "./live";
 import { softDisc } from "./textures";
 import { kindStyle, theme, type KindStyle } from "./theme";
@@ -31,6 +36,9 @@ import {
   shelfSlot,
   slotScale,
 } from "./visuals";
+
+/** Halos turn to face the camera. */
+const FACING = facingCamera();
 
 export function NodeBlock({
   node,
@@ -198,7 +206,7 @@ function RoofLight({
       <mesh
         ref={halo}
         visible={false}
-        rotation={[-Math.atan(Math.SQRT1_2), Math.PI / 4, 0, "YXZ"]}
+        rotation={[FACING.x, FACING.y, 0, "YXZ"]}
         raycast={() => null}
       >
         <circleGeometry args={[r * 4, 32]} />
@@ -315,9 +323,9 @@ function Shelves({
     mesh.instanceMatrix.needsUpdate = true;
   });
   const at = toWorld({ u: 0, v: s.offsetV });
-  // The shelf runs along the plan's u: the world turned by 45°.
+  // The shelf runs along the plan's u, which is the world's x.
   return (
-    <group position={[at.x, 0, at.z]} rotation={[0, Math.PI / 4, 0]}>
+    <group position={[at.x, 0, at.z]}>
       {Array.from({ length: s.rows }, (_, r) => (
         <mesh
           key={r}
