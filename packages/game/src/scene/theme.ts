@@ -80,8 +80,7 @@ const kinds = {
 
 export const theme = {
   colors: {
-    /** Past the floor's edge: the floor's own colour, so it never shows an edge. */
-    background: "#eef4ea",
+    /** The room's floor (also the town building's floor, so the zoom lands on it). */
     ground: "#eef4ea",
     gridCell: "#d9e3d4",
     /** A down node's body, whatever its kind. */
@@ -122,8 +121,8 @@ export const theme = {
     cell: { flow: 4, row: 3 },
     /** Instances drawn before the rest collapse into a "×N" badge. */
     maxUnitsShown: 4,
-    /** Floor beyond the outermost nodes, in world units (it runs off screen). */
-    groundMargin: 40,
+    /** The room's floor beyond the outermost nodes, in world units. */
+    groundMargin: 1.0,
     /** Rounding radius of the blocks. */
     cornerRadius: 0.08,
   },
@@ -150,13 +149,35 @@ export const theme = {
     minZoom: 12,
     maxZoom: 90,
     /** Pixels kept clear on every side when fitting the nodes to the view. */
-    fitPaddingPx: 48,
+    fitPaddingPx: 36,
     /** World units around each node centre the fit keeps in view (its blocks). */
     fitNodeRadius: 1.3,
     /** Height the fit allows for above the ground (tallest block + label). */
     fitHeight: 2.6,
     /** How far past the outermost nodes the view may be panned, world units. */
-    panMargin: 3,
+    panMargin: 6,
+  },
+  /**
+   * The data center as a room inside the town's building: the floor on a
+   * low plinth, low walls along the back and the sides (the front is cut
+   * away, like a doll's house), warm lamps over it, and the town showing
+   * round it, softly blurred and dimmed (style.css .dc-layer).
+   */
+  room: {
+    plinth: 0.3,
+    plinthColor: "#d9c39b",
+    wallHeight: 0.8,
+    wallThickness: 0.22,
+    wall: "#f3e3c3",
+    wallTop: "#fffaf0",
+    skirting: "#b4643f",
+    /** Warm lamps: colour, intensity and height above the floor; one per this many world units of floor. */
+    lamp: "#ffd4a0",
+    lampIntensity: 0.6,
+    lampHeight: 6,
+    lampSpacing: 9,
+    /** The hemisphere's ground colour inside: a warm bounce off the floor. */
+    bounce: "#f2d9b0",
   },
   lighting: {
     ambient: 1.5,

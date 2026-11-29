@@ -23,6 +23,15 @@ body {
 .dc-layer {
   position: absolute;
   inset: 0;
+  /* The town stays in view round the room (the data center's canvas is
+     transparent there), softly blurred and dimmed, so the room reads as
+     the place you are in. */
+  background: radial-gradient(
+    ellipse at 50% 55%,
+    rgba(246, 238, 219, 0.1) 35%,
+    rgba(246, 238, 219, 0.55) 100%
+  );
+  backdrop-filter: blur(3px) saturate(0.85);
   animation: dc-fade-in 380ms ease both;
   transition: opacity 380ms ease;
 }

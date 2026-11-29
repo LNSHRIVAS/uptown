@@ -1,20 +1,27 @@
 // The data center for the loaded scenario, in an orthographic isometric
-// view: a soft floor with a subtle grid along the cables, a block per node
+// view: a room inside the town's building (a floor with a subtle grid
+// along the cables, low walls along the back and sides, warm lamps; the
+// town shows round it through the transparent canvas), a block per node
 // and a cable per edge, animated from the blended snapshot (scene/live.ts):
 // heat, queues, traffic and errors. Pan and zoom only (no rotation),
-// clamped to the floor. The layout comes from scene/layout.ts, every look
+// clamped to the floor. The view fits the nodes to the part of the window
+// the floating panels leave free, and fits again when a panel opens or
+// closes. The layout comes from scene/layout.ts, every look
 // from scene/theme.ts and every mapping from scene/visuals.ts.
 import { Grid, Line, MapControls } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { useUi } from "../store";
 import {
   clampTarget,
   fitView,
+  insetsFrom,
   ISO_DIRECTION,
+  NO_INSETS,
   toWorld,
   layoutScene,
   type Cable,
+  type Insets,
   type SceneLayout,
 } from "./layout";
 import { NodeBlock } from "./NodeBlock";
@@ -49,8 +56,8 @@ export function DataCenterView() {
         cursor: pointing ? "pointer" : undefined,
       }}
     >
-      <Canvas orthographic shadows flat dpr={[1, 2]}>
-        <color attach="background" args={[theme.colors.background]} />
+      {/* Transparent round the room: the town shows through. */}
+      <Canvas orthographic shadows flat dpr={[1, 2]} gl={{ alpha: true }}>
         {/* A new scenario remounts the floor, so its fit starts fresh. */}
         {current !== null && (
           <DataCenter key={current.id} layout={current.layout} />
@@ -85,10 +92,11 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
       <hemisphereLight
         args={[
           theme.colors.skylight,
-          theme.colors.ground,
+          theme.room.bounce,
           theme.lighting.ambient,
         ]}
       />
+      <Lamps layout={layout} />
       <directionalLight
         position={[nodesCentre.x + sx, sy, nodesCentre.z + sz]}
         intensity={theme.lighting.sun}
@@ -113,6 +121,7 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
       {/* The floor and its grid lie along the plan (turned 45° on the
           world), so the cables run along the grid lines. */}
       <group position={[centre.x, 0, centre.z]} rotation={[0, Math.PI / 4, 0]}>
+        <Room width={floor.width} depth={floor.depth} />
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
           receiveShadow
@@ -150,6 +159,85 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
   );
 }
 
+/**
+ * The room round the floor, in the floor's frame (x along the plan's u,
+ * z along v, the camera looking towards −v): a plinth under the floor,
+ * low walls along the back (−v) and both sides, with a cream top and a
+ * terracotta skirting. The front is open, a cut-away.
+ */
+function Room({
+  width,
+  depth,
+}: {
+  readonly width: number;
+  readonly depth: number;
+}) {
+  const r = theme.room;
+  const t = r.wallThickness;
+  const h = r.wallHeight;
+  const walls: { at: [number, number]; size: [number, number] }[] = [
+    { at: [0, -depth / 2 - t / 2], size: [width + 2 * t, t] },
+    { at: [-width / 2 - t / 2, 0], size: [t, depth] },
+    { at: [width / 2 + t / 2, 0], size: [t, depth] },
+  ];
+  return (
+    <>
+      <mesh position={[0, -r.plinth / 2 - 0.002, (t / 2) * 0]} receiveShadow>
+        <boxGeometry args={[width + 2 * t, r.plinth, depth + t]} />
+        <meshStandardMaterial color={r.plinthColor} roughness={1} />
+      </mesh>
+      {walls.map((w, k) => (
+        <group key={k} position={[w.at[0], 0, w.at[1]]}>
+          <mesh position={[0, h / 2, 0]} castShadow receiveShadow>
+            <boxGeometry args={[w.size[0], h, w.size[1]]} />
+            <meshStandardMaterial color={r.wall} roughness={0.9} />
+          </mesh>
+          <mesh position={[0, h + 0.02, 0]}>
+            <boxGeometry args={[w.size[0] + 0.02, 0.04, w.size[1] + 0.04]} />
+            <meshStandardMaterial color={r.wallTop} roughness={0.8} />
+          </mesh>
+          <mesh position={[0, 0.05, 0]}>
+            <boxGeometry args={[w.size[0] + 0.01, 0.1, w.size[1] + 0.02]} />
+            <meshStandardMaterial color={r.skirting} roughness={0.8} />
+          </mesh>
+        </group>
+      ))}
+    </>
+  );
+}
+
+/** Warm lamps over the floor, one per lampSpacing along each side. */
+function Lamps({ layout }: { readonly layout: SceneLayout }) {
+  const r = theme.room;
+  const { floor } = layout;
+  const nu = Math.max(1, Math.round(floor.width / r.lampSpacing));
+  const nv = Math.max(1, Math.round(floor.depth / r.lampSpacing));
+  const lamps: { u: number; v: number }[] = [];
+  for (let a = 0; a < nu; a++)
+    for (let b = 0; b < nv; b++)
+      lamps.push({
+        u: floor.centre.u - floor.width / 2 + (floor.width * (a + 0.5)) / nu,
+        v: floor.centre.v - floor.depth / 2 + (floor.depth * (b + 0.5)) / nv,
+      });
+  return (
+    <>
+      {lamps.map((l, k) => {
+        const p = toWorld(l, r.lampHeight);
+        return (
+          <pointLight
+            key={k}
+            position={[p.x, p.y, p.z]}
+            color={r.lamp}
+            intensity={r.lampIntensity / Math.sqrt(lamps.length)}
+            distance={r.lampSpacing * 2.5}
+            decay={0}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 function CableLine({ cable }: { readonly cable: Cable }) {
   return (
     <Line
@@ -163,54 +251,138 @@ function CableLine({ cable }: { readonly cable: Cable }) {
   );
 }
 
+/** The floating UI the fit keeps the nodes clear of. */
+const COVERS = [
+  ".panel[data-open='true']",
+  ".engineer",
+  ".hud",
+  ".brand",
+  ".back-to-town",
+  ".panel-toggle",
+];
+
+/** What the floating UI covers along each edge of the canvas, measured now. */
+function measureInsets(canvas: HTMLElement): Insets {
+  const c = canvas.getBoundingClientRect();
+  const rects = COVERS.flatMap((sel) =>
+    [...document.querySelectorAll<HTMLElement>(sel)].map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left - c.left,
+        top: r.top - c.top,
+        right: r.right - c.left,
+        bottom: r.bottom - c.top,
+      };
+    }),
+  );
+  return insetsFrom({ width: c.width, height: c.height }, rects);
+}
+
+const sameInsets = (a: Insets, b: Insets) =>
+  Math.abs(a.left - b.left) < 2 &&
+  Math.abs(a.right - b.right) < 2 &&
+  Math.abs(a.top - b.top) < 2 &&
+  Math.abs(a.bottom - b.bottom) < 2;
+
+/** How often the rig looks at the panels (ms), and how long a refit eases. */
+const MEASURE_MS = 150;
+const REFIT_MS = 320;
+
 /**
  * Points the orthographic camera along the isometric direction at the
- * nodes, zoomed to fit them, and keeps panning over them.
+ * nodes, zoomed to fit them in the part of the canvas the floating panels
+ * leave free, and keeps panning over them. When a panel opens or closes
+ * (or the canvas resizes) it eases to the new fit.
  */
 function CameraRig({ layout }: { readonly layout: SceneLayout }) {
   const get = useThree((s) => s.get);
   const size = useThree((s) => s.size);
   const controls = useRef<ComponentRef<typeof MapControls>>(null);
-  const fitted = useRef(false);
+  const insets = useRef<Insets | null>(null);
+  const lastMeasure = useRef(0);
+  const anim = useRef<{
+    from: { x: number; z: number; zoom: number };
+    to: { x: number; z: number; zoom: number };
+    start: number;
+  } | null>(null);
 
-  const fittedSize = useRef<{ width: number; height: number } | null>(null);
-  useLayoutEffect(() => {
-    if (size.width === 0 || size.height === 0) return;
-    const last = fittedSize.current;
-    fittedSize.current = { width: size.width, height: size.height };
-    if (fitted.current) {
-      // The canvas changed size (a panel docked beside it, a window
-      // resize): scale the zoom with it, so the same part of the floor
-      // stays in view around the same centre.
-      if (last === null) return;
-      const k = Math.min(size.width / last.width, size.height / last.height);
-      if (k === 1) return;
-      const camera = get().camera;
-      camera.zoom = Math.min(
-        theme.camera.maxZoom,
-        Math.max(theme.camera.minZoom, camera.zoom * k),
-      );
-      camera.updateProjectionMatrix();
-      return;
-    }
-    // Fit once per scenario, when the canvas first has a size.
-    fitted.current = true;
+  const place = (pose: { x: number; z: number; zoom: number }) => {
     const camera = get().camera;
-    const { target: c, zoom } = fitView(layout.nodes, size);
     const d = theme.camera.distance;
     camera.position.set(
-      c.x + ISO_DIRECTION.x * d,
+      pose.x + ISO_DIRECTION.x * d,
       ISO_DIRECTION.y * d,
-      c.z + ISO_DIRECTION.z * d,
+      pose.z + ISO_DIRECTION.z * d,
     );
     camera.near = 0.1;
     camera.far = d * 4;
-    camera.zoom = zoom;
-    camera.lookAt(c.x, 0, c.z);
+    camera.zoom = pose.zoom;
+    camera.lookAt(pose.x, 0, pose.z);
     camera.updateProjectionMatrix();
-    controls.current?.target.set(c.x, 0, c.z);
-    controls.current?.update();
+    controls.current?.target.set(pose.x, 0, pose.z);
+  };
+
+  const fitTo = (inset: Insets, ease: boolean) => {
+    const { target, zoom } = fitView(
+      layout.nodes,
+      size,
+      theme,
+      inset,
+      layout.floor,
+    );
+    const to = { x: target.x, z: target.z, zoom };
+    const camera = get().camera;
+    const t = controls.current?.target;
+    if (!ease || t === undefined || useUi.getState().reducedMotion) {
+      anim.current = null;
+      place(to);
+      controls.current?.update();
+      return;
+    }
+    anim.current = {
+      from: { x: t.x, z: t.z, zoom: camera.zoom },
+      to,
+      start: performance.now(),
+    };
+  };
+
+  // Fit when the canvas first has a size (once per scenario) and when it
+  // resizes.
+  useLayoutEffect(() => {
+    if (size.width === 0 || size.height === 0) return;
+    const canvas = get().gl.domElement;
+    const first = insets.current === null;
+    insets.current = first ? measureInsets(canvas) : insets.current;
+    fitTo(insets.current ?? NO_INSETS, !first);
+    // fitTo reads only refs, the layout and the size
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [get, size, layout]);
+
+  useFrame(() => {
+    const now = performance.now();
+    if (now - lastMeasure.current > MEASURE_MS && insets.current !== null) {
+      lastMeasure.current = now;
+      const next = measureInsets(get().gl.domElement);
+      if (!sameInsets(next, insets.current)) {
+        insets.current = next;
+        fitTo(next, true);
+      }
+    }
+    const a = anim.current;
+    if (a === null) return;
+    const raw = Math.min(1, (now - a.start) / REFIT_MS);
+    const k = raw * raw * (3 - 2 * raw);
+    // Zoom eases geometrically, so the motion feels even.
+    place({
+      x: a.from.x + (a.to.x - a.from.x) * k,
+      z: a.from.z + (a.to.z - a.from.z) * k,
+      zoom: a.from.zoom * Math.pow(a.to.zoom / a.from.zoom, k),
+    });
+    if (raw >= 1) {
+      anim.current = null;
+      controls.current?.update();
+    }
+  });
 
   const clamp = () => {
     const ctl = controls.current;

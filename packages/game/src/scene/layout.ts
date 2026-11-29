@@ -442,16 +442,70 @@ export interface View {
   readonly zoom: number;
 }
 
+/** Pixels along each edge of the canvas covered by panels, the HUD or buttons. */
+export interface Insets {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export const NO_INSETS: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
+
+/** A rectangle on screen, in pixels from the canvas's top left. */
+export interface ScreenRect {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
 /**
- * Zoom to fit: the target and zoom that frame every node, its blocks (the
- * theme's fitNodeRadius around its centre, up to fitHeight) and labels,
- * centred in the viewport with fitPaddingPx clear on every side, within
- * the zoom range.
+ * What the floating UI covers along each edge of the canvas: each rect
+ * (a panel, the HUD, a button) is charged to the edge it sits against
+ * that costs the least space (a tall panel on the right takes width, the
+ * HUD along the top takes height). A rect in the middle, against no edge,
+ * is ignored. Each edge keeps the largest inset charged to it.
+ */
+export function insetsFrom(
+  viewport: { readonly width: number; readonly height: number },
+  rects: readonly ScreenRect[],
+): Insets {
+  const { width: w, height: h } = viewport;
+  const out = { left: 0, right: 0, top: 0, bottom: 0 };
+  for (const r of rects) {
+    if (r.right <= 0 || r.bottom <= 0 || r.left >= w || r.top >= h) continue;
+    const cuts: [keyof Insets, number, number][] = [];
+    if (r.left < w / 3) cuts.push(["left", r.right, r.right * h]);
+    if (r.right > (2 * w) / 3)
+      cuts.push(["right", w - r.left, (w - r.left) * h]);
+    if (r.top < h / 3) cuts.push(["top", r.bottom, r.bottom * w]);
+    if (r.bottom > (2 * h) / 3)
+      cuts.push(["bottom", h - r.top, (h - r.top) * w]);
+    if (cuts.length === 0) continue;
+    cuts.sort((a, b) => a[2] - b[2]);
+    const [side, inset] = cuts[0]!;
+    out[side] = Math.max(
+      out[side],
+      Math.min(inset, side === "left" || side === "right" ? w : h),
+    );
+  }
+  return out;
+}
+
+/**
+ * The zoom that fits the nodes (each with fitNodeRadius round it, up to
+ * fitHeight) in the part of the viewport the floating UI leaves free
+ * (`insets`), with the padding clear, and the camera target that centres
+ * them in that free part. With a `floor`, the whole room round it too
+ * (its walls and plinth), so the room shows as a room.
  */
 export function fitView(
   nodes: readonly PlacedNode[],
   viewport: { readonly width: number; readonly height: number },
   t: Theme = defaultTheme,
+  insets: Insets = NO_INSETS,
+  floor?: Floor,
 ): View {
   if (nodes.length === 0) {
     return { target: { x: 0, y: 0, z: 0 }, zoom: t.camera.maxZoom };
@@ -468,22 +522,41 @@ export function fitView(
           downs.push(s.down);
         }
   }
+  if (floor !== undefined) {
+    const w = floor.width / 2 + t.room.wallThickness;
+    const d = floor.depth / 2;
+    for (const du of [-w, w])
+      for (const dv of [-d - t.room.wallThickness, d])
+        for (const y of [-t.room.plinth, t.room.wallHeight]) {
+          const s = screenOffset(
+            toWorld({ u: floor.centre.u + du, v: floor.centre.v + dv }, y),
+          );
+          rights.push(s.right);
+          downs.push(s.down);
+        }
+  }
   const [minR, maxR] = [Math.min(...rights), Math.max(...rights)];
   const [minD, maxD] = [Math.min(...downs), Math.max(...downs)];
   const pad = t.camera.fitPaddingPx;
+  // The free part of the viewport (never less than a sliver).
+  const freeW = Math.max(viewport.width - insets.left - insets.right, 4 * pad);
+  const freeH = Math.max(viewport.height - insets.top - insets.bottom, 4 * pad);
   const zoom = clamp(
     Math.min(
-      (viewport.width - 2 * pad) / Math.max(maxR - minR, EPS),
-      (viewport.height - 2 * pad) / Math.max(maxD - minD, EPS),
+      (freeW - 2 * pad) / Math.max(maxR - minR, EPS),
+      (freeH - 2 * pad) / Math.max(maxD - minD, EPS),
     ),
     t.camera.minZoom,
     t.camera.maxZoom,
   );
-  // The ground point at the middle of that box: right = u, down = v / √3.
-  const centre = toWorld({
-    u: (minR + maxR) / 2,
-    v: ((minD + maxD) / 2) * Math.sqrt(3),
-  });
+  // The free part's middle, in pixels from the viewport's middle: the
+  // camera aims that far the other way from the nodes' middle.
+  const dx = (insets.left - insets.right) / 2;
+  const dy = (insets.top - insets.bottom) / 2;
+  const right = (minR + maxR) / 2 - dx / zoom;
+  const down = (minD + maxD) / 2 - dy / zoom;
+  // The ground point there: right = u, down = v / √3.
+  const centre = toWorld({ u: right, v: down * Math.sqrt(3) });
   return { target: centre, zoom };
 }
 
