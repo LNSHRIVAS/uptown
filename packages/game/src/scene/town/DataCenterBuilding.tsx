@@ -36,6 +36,7 @@ export function DataCenterBuilding({
   readonly live: LiveRef;
 }) {
   const t = townTheme.dataCenter;
+  const view = useUi((s) => s.view);
   const roof = useRef<Group>(null);
   // One window material and one rack material, so one update lights them all.
   const windows = useMemo(
@@ -165,19 +166,23 @@ export function DataCenterBuilding({
       <mesh position={[W / 2 + 0.004, H * 0.62, 0]} material={windows}>
         <boxGeometry args={[0.012, 0.12, D - 0.2]} />
       </mesh>
-      {/* Inside: two rows of racks with blinking-warm fronts. */}
-      {[-0.35, 0.3].map((z) =>
-        [-0.55, -0.18, 0.18, 0.55].map((x) => (
-          <mesh
-            key={`${x},${z}`}
-            position={[x, 0.27, z]}
-            castShadow
-            material={racks}
-          >
-            <boxGeometry args={[0.24, 0.42, 0.22]} />
-          </mesh>
-        )),
-      )}
+      {/* Inside: two rows of racks with blinking-warm fronts, seen on the
+          way in. Once inside, the data center view's room stands here, so
+          the town's last frame (seen round it) shows the building empty. */}
+      <group visible={view !== "datacenter"}>
+        {[-0.35, 0.3].map((z) =>
+          [-0.55, -0.18, 0.18, 0.55].map((x) => (
+            <mesh
+              key={`${x},${z}`}
+              position={[x, 0.27, z]}
+              castShadow
+              material={racks}
+            >
+              <boxGeometry args={[0.24, 0.42, 0.22]} />
+            </mesh>
+          )),
+        )}
+      </group>
       {/* The roof: a slate slab with a cream rim, a little antenna and the red light. */}
       <group ref={roof} position={[0, H, 0]}>
         <RoundedBox
