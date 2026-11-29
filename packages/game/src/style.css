@@ -7,20 +7,32 @@ body {
   margin: 0;
 }
 .app {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
+  --panel-width: min(22rem, 100vw - 3rem);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
 }
-header {
+/* The scene is the main view: the whole window, under everything else. */
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+.brand {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.8rem;
   display: flex;
   align-items: baseline;
-  gap: 1rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid #d8d2c2;
+  gap: 0.6rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(255, 253, 246, 0.82);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
 }
 h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: 1.15rem;
 }
 h2 {
   font-size: 1rem;
@@ -28,21 +40,116 @@ h2 {
 }
 .tagline {
   margin: 0;
+  font-size: 0.85rem;
   color: #5b6b62;
 }
-main {
+/* System HUD: centred along the top. */
+.hud {
+  position: absolute;
+  top: 0.6rem;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
-  flex: 1;
-  flex-wrap: wrap;
+  gap: 0.35rem;
+  pointer-events: none;
 }
+.hud-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 5.2rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 10px;
+  background: rgba(255, 253, 246, 0.88);
+  box-shadow: 0 2px 8px rgba(40, 60, 50, 0.12);
+}
+.hud-label {
+  white-space: nowrap;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #5b6b62;
+}
+.hud-value {
+  font-size: 1.1rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.hud-value[data-state="bad"] {
+  color: #c2493d;
+}
+/* Controls: a slim side panel over the scene, sliding away to the right. */
 .panel {
-  flex: 0 1 26rem;
-  padding: 1rem;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--panel-width);
+  box-sizing: border-box;
+  padding: 3rem 1rem 1rem;
   overflow-y: auto;
+  background: rgba(246, 243, 234, 0.94);
+  backdrop-filter: blur(6px);
+  border-left: 1px solid #d8d2c2;
+  box-shadow: -4px 0 18px rgba(40, 60, 50, 0.1);
+  transition: transform 200ms ease;
 }
-.canvas {
-  flex: 1 1 20rem;
-  min-height: 20rem;
+.panel[data-open="false"] {
+  transform: translateX(100%);
+  box-shadow: none;
+}
+.panel-toggle {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.8rem;
+  z-index: 2;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid #d8d2c2;
+  background: rgba(255, 253, 246, 0.95);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+/* Wide windows: the open panel docks beside the scene instead of over it. */
+@media (min-width: 900px) {
+  .app[data-panel="open"] .canvas {
+    right: var(--panel-width);
+  }
+  .app[data-panel="open"] .hud {
+    left: calc((100% - var(--panel-width)) / 2);
+  }
+}
+/* A node's tooltip opens beside its label, towards the middle of the view. */
+.node-label[data-side="right"] .node-tooltip {
+  left: calc(100% + 8px);
+}
+.node-label[data-side="left"] .node-tooltip {
+  right: calc(100% + 8px);
+}
+/* Narrow windows: the HUD moves to a row along the bottom. */
+@media (max-width: 760px) {
+  .hud {
+    top: auto;
+    bottom: 0.6rem;
+    left: 0.6rem;
+    right: 0.6rem;
+    transform: none;
+  }
+  .hud-tile {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0.25rem 0.3rem;
+  }
+  .hud-value {
+    font-size: 0.95rem;
+  }
+  .hud-label {
+    font-size: 0.6rem;
+  }
+  .tagline {
+    display: none;
+  }
 }
 .picker select {
   max-width: 100%;

@@ -323,7 +323,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
   throughput, errorRate, errorFraction, p50, p99 (null: no data), cost per
   hour and month,
-  jobs}.
+  jobs}, and per edge (topology order) what it carried this tick,
+  {liveRate, jobRate, abandonedRate}, the same rates its target receives
+  (reporting only: the data center view draws traffic from it).
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
   spends in sync calls; the path counts each node's own part (p − D) so
@@ -471,8 +473,31 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   zero, with no cable doubling back, for every shipped scenario. Instances
   are units side by side or stacked, up to `maxUnitsShown`, then a "×N"
   badge. Every colour, size and timing is in `theme.ts`, so an art pass
-  touches one file; red is kept for problems (the "off" sign), so no
-  component is red.
+  touches one file; red is kept for problems (the "off" sign, overload,
+  errors), so no component is red. The floor and its grid lie along the
+  plan (turned 45° on the world), one cell √2, so cables run along grid
+  lines and nodes sit on grid corners.
+- **Motion** (`src/scene/`): the worker posts at ~10 Hz; `live.ts` blends
+  the last two snapshots each render (`interpolate.ts`: `blendFactor` from
+  their arrival times, one frame interval behind; nulls never blend) and
+  the components read the blend in `useFrame`, without React renders.
+  Every mapping from a snapshot to a look is a pure, tested function in
+  `visuals.ts`: utilization → heat colour, glow and window light (calm →
+  warm → red by ~85%), past 100% "overloaded" with a pulsing red roof
+  light, never a number like 585%; queue depth → a line of figures
+  (log2 scale, capped; the real number in the hover tooltip); edge rates
+  (`Snapshot.edges`) → instanced packets per class (live glowing, jobs as
+  parcels, abandoned as faded ghosts), log-scaled and scaled down together
+  to `traffic.maxPackets`, at a speed that falls with the callee's
+  response time; errors → red puffs; a broker's backlog → parcels on
+  shelves and its oldest message's age on its label. Animation stops
+  while paused. `missing-index-look.test.ts` checks the look against the
+  real run.
+- **Layout**: the scene fills the window; the brand and the system HUD
+  (`ui/Hud.tsx`, success rate, p50/p99 or "—", cost per month, rolling
+  with `ui/hud.ts`) float over it; the controls are a side panel, docked
+  beside the scene on wide windows and sliding over it (closed at first)
+  on narrow ones.
 
 ## Known issues
 
@@ -515,5 +540,6 @@ see latency when nothing succeeds.)
 ## Current milestone
 
 Milestone 3: data center view. `packages/game` has the worker, controls, a
-text readout and the isometric data center (blocks, cables, down state);
-no live metrics on it yet. See README roadmap.
+text readout, a system HUD and the isometric data center (blocks, cables,
+down state), animated from interpolated snapshots: heat, queues, traffic,
+errors and broker backlogs. See README roadmap.

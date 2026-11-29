@@ -325,6 +325,22 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     if (target === undefined) return;
     for (const type of REQUEST_TYPES) target[type] += rates[type];
   };
+  // What each edge carried this tick, by class (Snapshot.edges). Reporting
+  // only: the flows themselves go through addTo above.
+  const edgeIndex = new Map(topology.edges.map((e, i) => [e, i]));
+  const edgeFlows = topology.edges.map(() => ({
+    liveRate: 0,
+    jobRate: 0,
+    abandonedRate: 0,
+  }));
+  const carried = (
+    edge: Edge,
+    kind: "liveRate" | "jobRate" | "abandonedRate",
+    rates: TrafficMix,
+  ) => {
+    const i = edgeIndex.get(edge);
+    if (i !== undefined) edgeFlows[i]![kind] += sumMix(rates);
+  };
 
   for (const id of order) {
     const node = nodesById.get(id);
@@ -394,9 +410,10 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
         jobTotals.oldestMessageAgeMs,
         result.metrics.oldestMessageAgeMs,
       );
-      result.delivered.forEach((rates, i) =>
-        addTo(jobArrivals, edges[i]!.to, rates),
-      );
+      result.delivered.forEach((rates, i) => {
+        addTo(jobArrivals, edges[i]!.to, rates);
+        carried(edges[i]!, "jobRate", rates);
+      });
       // The enqueue is the answer: the requests end here.
       for (const type of REQUEST_TYPES) {
         addPath(
@@ -529,10 +546,12 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     const goneOn = splitFlow(result.abandonedOnward, goneWays);
     timedOut.perEdge.forEach((rates, i) => {
       addTo(abandonedArrivals, edges[i]!.to, rates);
+      carried(edges[i]!, "abandonedRate", rates);
       tell(i, "gone", rates, result.late?.toldLate);
     });
     goneOn.perEdge.forEach((rates, i) => {
       addTo(abandonedArrivals, edges[i]!.to, rates);
+      carried(edges[i]!, "abandonedRate", rates);
       tell(i, "gone", rates, undefined);
     });
 
@@ -552,6 +571,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
       const edge = edges[i]!;
       if (isSync(edge)) {
         addTo(arrivals, edge.to, rates);
+        carried(edge, "liveRate", rates);
         tell(i, "live", rates, result.late?.toldOk);
         const targetPaths = upstream.get(edge.to);
         if (targetPaths === undefined) return;
@@ -559,6 +579,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
           addPath(targetPaths[type], rates[type], pathP50(type), pathP99(type));
       } else {
         addTo(jobArrivals, edge.to, rates);
+        carried(edge, "jobRate", rates);
         for (const type of REQUEST_TYPES) enqueued[type] += rates[type];
       }
     });
@@ -571,6 +592,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     const job = splitFlow(result.jobsServed, okWays);
     job.perEdge.forEach((rates, i) => {
       addTo(jobArrivals, edges[i]!.to, rates);
+      carried(edges[i]!, "jobRate", rates);
       tell(i, "live", rates, result.late?.toldOk);
     });
 
@@ -601,6 +623,11 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     tick,
     timeSeconds: toSeconds,
     nodes: Object.freeze(withDownstreamErrors(order, served)),
+    edges: Object.freeze(
+      topology.edges.map((e, i) =>
+        Object.freeze({ from: e.from, to: e.to, ...edgeFlows[i]! }),
+      ),
+    ),
     totals: Object.freeze({
       offeredRate,
       throughput: done.weight,

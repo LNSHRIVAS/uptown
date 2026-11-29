@@ -80,10 +80,10 @@ const kinds = {
 
 export const theme = {
   colors: {
-    background: "#dfeee6",
+    /** Past the floor's edge: the floor's own colour, so it never shows an edge. */
+    background: "#eef4ea",
     ground: "#eef4ea",
     gridCell: "#d9e3d4",
-    gridSection: "#c3d3bf",
     /** A down node's body, whatever its kind. */
     down: "#a7aaa6",
     downAccent: "#c9cbc7",
@@ -94,6 +94,9 @@ export const theme = {
     badgeBackground: "#3b5a4a",
     offText: "#ffffff",
     offBackground: "#c2493d",
+    ageBackground: "#f6e7c4",
+    tooltipBackground: "rgba(32, 44, 38, 0.94)",
+    tooltipText: "#f4f1e8",
     cableSync: "#4c5f66",
     cableAsync: "#d98a2b",
     sunlight: "#fff6e5",
@@ -120,7 +123,7 @@ export const theme = {
     /** Instances drawn before the rest collapse into a "×N" badge. */
     maxUnitsShown: 4,
     /** Floor beyond the outermost nodes, in world units (it runs off screen). */
-    groundMargin: 14,
+    groundMargin: 40,
     /** Rounding radius of the blocks. */
     cornerRadius: 0.08,
   },
@@ -164,16 +167,131 @@ export const theme = {
     shadowMapSize: 2048,
   },
   grid: {
-    cellSize: 1,
-    sectionSize: 5,
+    /**
+     * The floor grid runs along the plan's axes, as the cables do, and one
+     * cell is √2 world units: a column step is layout.cell.flow cells and
+     * a row step layout.cell.row cells, so nodes sit on grid corners and
+     * cables lie along grid lines.
+     */
+    cellSize: Math.SQRT2,
     cellThickness: 0.6,
-    sectionThickness: 1,
   },
   /** A ghost unit (a node with no instances): how see-through it is. */
   ghostOpacity: 0.3,
   timings: {
     /** A node greying out when it goes down, or colouring back in. */
     downFadeMs: 350,
+    /**
+     * Longest wall time the render interpolates over between two frames.
+     * Frames come every ~100 ms at 1× (10 ticks per simulated second);
+     * after a longer gap (a pause, a step) the newest one shows as it is.
+     */
+    maxInterpolationMs: 400,
+    /** The HUD's numbers roll to a new value with this time constant. */
+    hudRollMs: 220,
+  },
+  /**
+   * Utilization → heat: the glow under a block and the light in its
+   * windows, from calm (idle) to warm (busy) to hot (near saturation).
+   * Past 100% the node is "overloaded": its roof light pulses red.
+   */
+  heat: {
+    /**
+     * Colour stops by utilization, 0 to 1. The last stop is the red: by
+     * ~85% a queue's wait climbs steeply (Sakasegawa's Wq grows as
+     * ρ^√(2(c+1)) / (1 − ρ)), so a node there is already hot.
+     */
+    stops: [
+      [0, "#9fd8c6"],
+      [0.5, "#ffd97a"],
+      [0.7, "#ff9a3c"],
+      [0.85, "#e5412f"],
+    ],
+    /** Window light (accent emissive intensity) at idle and at 100%. */
+    windowIdle: 0.05,
+    windowFull: 0.9,
+    /** Glow disc opacity at idle and at 100%, and its radius past the block. */
+    glowIdle: 0.12,
+    glowFull: 0.95,
+    glowRadius: 1.25,
+    /** Roof light: radius above the top unit, pulse period and colour. */
+    roofRadius: 0.13,
+    roofPulseMs: 900,
+    roofColor: "#ff3b2f",
+  },
+  /** Queue depth → a line of small figures in front of the block. */
+  crowd: {
+    /** Most figures shown; the real number is in the tooltip. */
+    max: 12,
+    /**
+     * Figures per doubling of the queue: log2(1 + depth) × this, so a
+     * full app server queue (~500) reaches the cap.
+     */
+    perDoubling: 1.35,
+    /** Plan distance from the node centre to the first figure, and between figures. */
+    start: 0.95,
+    spacing: 0.24,
+    /** Sideways (plan v) from the node's row, so the line stands beside the cable. */
+    side: -0.42,
+    /** Body height and radius; head radius. */
+    height: 0.24,
+    radius: 0.055,
+    head: 0.06,
+    colors: ["#5a7d9a", "#c98b5e", "#7a9a5a", "#a86b8f", "#d0a94f"],
+  },
+  /** Traffic along the cables: glowing packets, parcels for jobs, ghosts for wasted work. */
+  traffic: {
+    /** All packets on screen at most, every class and cable together. */
+    maxPackets: 300,
+    /** Packets on one cable for one class at most. */
+    perCable: 16,
+    /** Packets per doubling of the rate: log2(1 + req/s) × this. */
+    perDoubling: 1.5,
+    /**
+     * Speed, world units per second, from the callee's response time R:
+     * fast / (1 + log10(max(1, R ms))), at least minSpeed. A 1 ms hop
+     * runs at `fast`, a 1 s hop at a quarter of it.
+     */
+    fast: 3.2,
+    minSpeed: 0.45,
+    packetRadius: 0.085,
+    /** The soft halo around a live packet: its radius and opacity. */
+    haloRadius: 0.24,
+    haloOpacity: 0.45,
+    parcelSize: 0.16,
+    /** Height above the cable. */
+    lift: 0.1,
+    packetColor: "#7fe0ff",
+    parcelColor: "#d9a35b",
+    ghostColor: "#c4c9cc",
+    ghostOpacity: 0.55,
+  },
+  /** Errors → red puffs rising off the node. */
+  puffs: {
+    max: 10,
+    perDoubling: 1.6,
+    lifeMs: 1400,
+    /** How far they drift out and up over their life. */
+    drift: 0.7,
+    rise: 1.1,
+    size: 0.16,
+    color: "#ef5a4b",
+    opacity: 0.75,
+  },
+  /** A broker's backlog → parcels piled on shelves beside it. */
+  shelves: {
+    rows: 3,
+    perRow: 8,
+    /** Parcels per doubling of the backlog. */
+    perDoubling: 2,
+    /** Plan offset of the shelf from the node centre (beside the belt). */
+    offsetV: 1.2,
+    width: 1.6,
+    depth: 0.32,
+    rowHeight: 0.26,
+    parcelSize: 0.15,
+    color: "#b89a6a",
+    parcelColor: "#d9a35b",
   },
 } as const;
 

@@ -15,6 +15,15 @@ interface UiState {
   /** The latest frame from the worker, and the one before it. */
   readonly frame: WorkerFrame | null;
   readonly previousFrame: WorkerFrame | null;
+  /** When each arrived, wall ms (performance.now), for interpolation. */
+  readonly frameAt: number;
+  readonly previousFrameAt: number | null;
+  /** The node the pointer is over in the data center view, if any. */
+  readonly hovered: string | null;
+  readonly setHovered: (id: string | null) => void;
+  /** Whether the side panel is open. */
+  readonly panelOpen: boolean;
+  readonly setPanelOpen: (open: boolean) => void;
   /** The last error the worker reported (e.g. a refused action). */
   readonly error: string | null;
   readonly setError: (error: string | null) => void;
@@ -24,6 +33,15 @@ export const useUi = create<UiState>()((set) => ({
   scenarios: [],
   frame: null,
   previousFrame: null,
+  frameAt: 0,
+  previousFrameAt: null,
+  hovered: null,
+  setHovered: (hovered) => set({ hovered }),
+  // Open where there is room for it beside the scene.
+  panelOpen:
+    typeof window === "undefined" ||
+    window.matchMedia("(min-width: 900px)").matches,
+  setPanelOpen: (panelOpen) => set({ panelOpen }),
   error: null,
   setError: (error) => set({ error }),
 }));
@@ -36,7 +54,20 @@ export function sim(): Remote<SimWorkerApi> {
     worker = connectSimWorker();
     void worker.subscribe(
       frameListener((frame) =>
-        useUi.setState((s) => ({ frame, previousFrame: s.frame })),
+        useUi.setState((s) =>
+          // A frame with the same snapshot (a pause, a speed change, an
+          // action) keeps the blend going between the same two snapshots.
+          s.frame !== null &&
+          s.frame.scenario.id === frame.scenario.id &&
+          s.frame.snapshot?.tick === frame.snapshot?.tick
+            ? { frame }
+            : {
+                frame,
+                previousFrame: s.frame,
+                frameAt: performance.now(),
+                previousFrameAt: s.frame === null ? null : s.frameAt,
+              },
+        ),
       ),
     );
   }

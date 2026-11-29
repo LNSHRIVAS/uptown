@@ -509,6 +509,22 @@ export interface SystemTotals {
   readonly jobs: JobTotals;
 }
 
+/**
+ * What one edge carried this tick, req/s, by class: the rates its caller
+ * handed along it, the same rates that arrive at its target. A health
+ * checking caller sends nothing along an edge to a down target.
+ */
+export interface EdgeMetrics {
+  readonly from: string;
+  readonly to: string;
+  /** Live requests (a sync edge) sent along it. */
+  readonly liveRate: number;
+  /** Jobs: live requests turned into jobs (an async edge), jobs going on, or a broker's deliveries. */
+  readonly jobRate: number;
+  /** Abandoned load: calls whose caller already gave up (see NodeMetrics.wastedRate). */
+  readonly abandonedRate: number;
+}
+
 /** System-wide totals for jobs over one tick. Conserved: enqueued = completed + errors + change in jobs held. */
 export interface JobTotals {
   /** Requests turned into jobs, req/s. */
@@ -531,6 +547,8 @@ export interface Snapshot {
   readonly timeSeconds: number;
   /** Per-node metrics, in topological order. */
   readonly nodes: readonly NodeMetrics[];
+  /** What each edge carried this tick, in the topology's edge order. */
+  readonly edges: readonly EdgeMetrics[];
   readonly totals: SystemTotals;
 }
 

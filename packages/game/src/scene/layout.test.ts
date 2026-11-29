@@ -171,12 +171,27 @@ describe("layoutScene", () => {
     );
   });
 
-  it("puts every node on a corner of the floor grid", () => {
-    for (const n of layoutScene(cascade).nodes) {
-      const gx = n.x / theme.grid.cellSize;
-      const gz = n.z / theme.grid.cellSize;
-      expect(gx).toBeCloseTo(Math.round(gx));
-      expect(gz).toBeCloseTo(Math.round(gz));
+  it("puts every node on a corner of the floor grid, which runs along the cables", () => {
+    const layout = layoutScene(cascade);
+    const cell = theme.grid.cellSize;
+    const onGrid = (x: number) => {
+      expect(x / cell).toBeCloseTo(Math.round(x / cell));
+    };
+    // The grid's lines are drawn from the floor's centre, along u and v.
+    const { centre } = layout.floor;
+    onGrid(centre.u);
+    onGrid(centre.v);
+    for (const n of layout.nodes) {
+      onGrid(n.u - centre.u);
+      onGrid(n.v - centre.v);
+    }
+    // Every cable segment runs along u or along v: along a grid line.
+    for (const c of layout.cables) {
+      for (let i = 1; i < c.plan.length; i++) {
+        const du = Math.abs(c.plan[i]!.u - c.plan[i - 1]!.u);
+        const dv = Math.abs(c.plan[i]!.v - c.plan[i - 1]!.v);
+        expect(Math.min(du, dv)).toBeCloseTo(0);
+      }
     }
   });
 
@@ -245,13 +260,11 @@ describe("layoutScene", () => {
     expect(layout.bounds.minU).toBe(0);
     expect(layout.bounds.maxU).toBeCloseTo(3 * step.u);
     expect(layout.bounds.minV).toBeCloseTo(-step.v);
+    const { centre, width, depth } = layout.floor;
+    const m = theme.layout.groundMargin;
     for (const n of layout.nodes) {
-      expect(n.x).toBeGreaterThanOrEqual(
-        layout.ground.minX + theme.layout.groundMargin - 1e-9,
-      );
-      expect(n.z).toBeLessThanOrEqual(
-        layout.ground.maxZ - theme.layout.groundMargin + 1e-9,
-      );
+      expect(Math.abs(n.u - centre.u)).toBeLessThanOrEqual(width / 2 - m);
+      expect(Math.abs(n.v - centre.v)).toBeLessThanOrEqual(depth / 2 - m);
     }
   });
 
