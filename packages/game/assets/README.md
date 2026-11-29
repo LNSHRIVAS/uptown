@@ -6,11 +6,11 @@ committed; `pnpm --filter @uptown/game assets` merges every `.glb` in these
 folders into `public/models/town.glb` (deduplicated, pruned and meshopt
 compressed, budget 3 MB) and the game loads each model by its file name.
 
-| Folder | Kit | What the town uses |
-| --- | --- | --- |
-| `kenney-city-builder/` | [Starter Kit City Builder](https://github.com/KenneyNL/Starter-Kit-City-Builder) | ground tiles: grass, pavement, the fountain, streets with lamp posts |
-| `kenney-city-kit-suburban/` | [City Kit Suburban 2.0](https://www.kenney.nl/assets/city-kit-suburban) | 7 house types, fence, stone path, planter, 2 trees, and `Textures/colormap.png` |
-| `kenney-nature-kit/` | [Nature Kit 2.1](https://www.kenney.nl/assets/nature-kit) | trees, flowers, bushes, rocks, pots |
+| Folder                      | Kit                                                                              | What the town uses                                                              |
+| --------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `kenney-city-builder/`      | [Starter Kit City Builder](https://github.com/KenneyNL/Starter-Kit-City-Builder) | ground tiles: grass, pavement, the fountain, streets with lamp posts            |
+| `kenney-city-kit-suburban/` | [City Kit Suburban 2.0](https://www.kenney.nl/assets/city-kit-suburban)          | 7 house types, fence, stone path, planter, 2 trees, and `Textures/colormap.png` |
+| `kenney-nature-kit/`        | [Nature Kit 2.1](https://www.kenney.nl/assets/nature-kit)                        | trees, flowers, bushes, rocks, pots                                             |
 
 All three are CC0 1.0 (public domain); see `/CREDITS.md`.
 
