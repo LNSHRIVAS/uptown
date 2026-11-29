@@ -113,7 +113,7 @@ describe("cdn offload", () => {
     expect(c.downstreamMs).toBeCloseTo((1 - h) * o.responseMs, 6);
     // End to end: hits take the edge's time, misses add the origin's.
     expect(s.totals.p50Ms).toBeCloseTo(
-      h * cdn.serviceTimeMs + (1 - h) * (cdn.serviceTimeMs + o.p50Ms),
+      h * cdn.serviceTimeMs + (1 - h) * (cdn.serviceTimeMs + o.p50Ms!),
       1,
     );
   });

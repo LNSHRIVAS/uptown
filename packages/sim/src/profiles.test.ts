@@ -241,7 +241,7 @@ describe("profile mix weighting", () => {
     expect(light.utilization).toBeCloseTo((10 * pk.serviceTimeMs) / 2_000, 6);
     expect(heavy.utilization).toBeCloseTo((10 * sHeavy) / 2_000, 6);
     expect(heavy.effectiveServiceMs).toBeCloseTo(sHeavy, 6);
-    expect(heavy.p50Ms).toBeGreaterThan(50 * light.p50Ms);
+    expect(heavy.p50Ms!).toBeGreaterThan(50 * light.p50Ms!);
   });
 
   it("rejects a negative or non-finite count, and a type whose queries take no time", () => {

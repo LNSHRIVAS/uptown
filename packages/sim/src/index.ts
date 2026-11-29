@@ -33,6 +33,7 @@ export {
   sakasegawaWaitMs,
   serveQueue,
   steadyQueueLength,
+  timeoutShare,
   utilizationForOccupancy,
   utilizationForQueueLength,
   type QueueInput,

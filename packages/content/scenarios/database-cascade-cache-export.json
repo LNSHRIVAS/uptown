@@ -1,0 +1,144 @@
+{
+  "name": "A report export slows the database: cache misses time out while hits answer",
+  "description": "The cached noticeboard of database-cascade-cache.json at a steady 40 req/s, with its app servers giving up on a request after 1 s. From 60 s to 150 s a reporting tool runs an export straight against the primary database, 85 report queries a second, which on their own need ~101% of its 2 vCPUs: the database fills its 98 waiting slots and answers in ~1.1 s, refusing ~5% of its clients. The cache still answers 93% of reads in under a millisecond, so the app's mean wait on calls stays ~155 ms, far inside its 1 s budget, and the app servers run ~79% busy. But each request is checked against the timeout on its own path: every read miss and every write (~16% of the traffic, ~6.3 req/s) waits ~1.1 s on the database and times out at the app, while the hits are answered. When the export stops, the database drains in about a second and nothing fails. Judged by the mean alone, those misses would have \"succeeded\" after 1.1 s, past the app's own timeout.",
+  "seed": 1,
+  "durationSeconds": 210,
+  "nodes": [
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app1",
+      "component": "server",
+      "instances": 2,
+      "overrides": {
+        "timeoutMs": {
+          "value": 1000,
+          "reason": "A tight latency budget: the app gives up on a request after 1 s (rack-timeout's service_timeout, which an app sets itself; https://github.com/zombocom/rack-timeout/blob/main/doc/settings.md) instead of waiting out Heroku's 30 s router timeout (components/server.json). Illustrative, not a default: with 30 s the database here could never be slow enough for a miss to pass it, since it lets at most 98 clients wait (~1.2 s at its rate, components/database.json)."
+        }
+      }
+    },
+    {
+      "id": "app2",
+      "component": "server",
+      "instances": 2,
+      "overrides": {
+        "timeoutMs": {
+          "value": 1000,
+          "reason": "A tight latency budget: the app gives up on a request after 1 s (rack-timeout's service_timeout, which an app sets itself; https://github.com/zombocom/rack-timeout/blob/main/doc/settings.md) instead of waiting out Heroku's 30 s router timeout (components/server.json). Illustrative, not a default: with 30 s the database here could never be slow enough for a miss to pass it, since it lets at most 98 clients wait (~1.2 s at its rate, components/database.json)."
+        }
+      }
+    },
+    {
+      "id": "app3",
+      "component": "server",
+      "instances": 2,
+      "overrides": {
+        "timeoutMs": {
+          "value": 1000,
+          "reason": "A tight latency budget: the app gives up on a request after 1 s (rack-timeout's service_timeout, which an app sets itself; https://github.com/zombocom/rack-timeout/blob/main/doc/settings.md) instead of waiting out Heroku's 30 s router timeout (components/server.json). Illustrative, not a default: with 30 s the database here could never be slow enough for a miss to pass it, since it lets at most 98 clients wait (~1.2 s at its rate, components/database.json)."
+        }
+      }
+    },
+    {
+      "id": "cache",
+      "component": "cache"
+    },
+    {
+      "id": "db",
+      "component": "database",
+      "queries": {
+        "read": {
+          "counts": {
+            "pk-lookup": 1,
+            "aggregate-report": 1.2
+          },
+          "reason": "The noticeboard's pages are heavier than one lookup: every read fetches its post by primary key (1 pk-lookup) and the front page shows post counts per category, an aggregate over the posts table (1 aggregate-report); one read in five is a category page with a second report (0.2 more), so 1.2 reports per read (query-profiles.json). Writes are the database's default, one small write transaction."
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "lb",
+      "to": "app1"
+    },
+    {
+      "from": "lb",
+      "to": "app2"
+    },
+    {
+      "from": "lb",
+      "to": "app3"
+    },
+    {
+      "from": "app1",
+      "to": "cache"
+    },
+    {
+      "from": "app2",
+      "to": "cache"
+    },
+    {
+      "from": "app3",
+      "to": "cache"
+    },
+    {
+      "from": "cache",
+      "to": "db"
+    }
+  ],
+  "clients": [
+    {
+      "id": "town",
+      "to": "lb",
+      "rate": {
+        "kind": "constant",
+        "rps": 40
+      },
+      "mix": {
+        "read": 90,
+        "write": 10
+      },
+      "source": "Rate: a steady 40 req/s, under half the three app groups' derived capacity (3 × 2 × 15 = 90 req/s, components/server.json), so the app servers have room for the time their threads wait on misses. Mix: as in database-cascade-cache.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013)."
+    },
+    {
+      "id": "export",
+      "to": "db",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 0
+          },
+          {
+            "atSeconds": 60,
+            "rps": 0
+          },
+          {
+            "atSeconds": 61,
+            "rps": 85
+          },
+          {
+            "atSeconds": 150,
+            "rps": 85
+          },
+          {
+            "atSeconds": 151,
+            "rps": 0
+          },
+          {
+            "atSeconds": 210,
+            "rps": 0
+          }
+        ]
+      },
+      "mix": {
+        "read": 100
+      },
+      "source": "A reporting tool connected straight to the primary database runs an export from 60 s to 150 s: 85 report queries a second. Each costs what a noticeboard read costs the database (one pk-lookup and 1.2 aggregate reports, ~23.7 ms of vCPU time, query-profiles.json; the flow maps queries per node, not per caller), so the export alone needs ~101% of its 2 vCPUs (85 × 23.7 ms / 2,000 ms)."
+    }
+  ]
+}

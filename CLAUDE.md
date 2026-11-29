@@ -122,7 +122,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   into a random part (Sakasegawa Wq at min(ρ, ρe), exponential) and a FIFO
   backlog part (the rest, nearly deterministic, e.g. while draining), so
   pX = S + fifo + random × ln(1 / (1 − q)). In the steady state that is
-  p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle node reports p99 = S;
+  p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle queue gives p99 = S;
   draining gives p50 ≈ p99 ≈ S + backlog/capacity plus the small tail.
   Successful requests never wait past the timeout, so the wait is capped at
   it. The random part is also capped by the queue's headroom,
@@ -130,13 +130,25 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   much, so a saturated node's wait is FIFO, ≈ Lq / capacity. Once that
   passes the timeout, goodput collapses to ~0 while the servers stay busy.
   Document any change to this.
+- **Latency when nothing succeeds**: a percentile describes requests that
+  succeeded. A node that served (in time) less than `minMeasuredRate`
+  (0.01 req/s, content/data/sim.json) this tick reports p50/p99 as null,
+  "no data": down, idle, or with every request timing out. So does the
+  system when its throughput is below it, and the CLI shows "—". The flow
+  never reaches exactly 0 (a collapsed queue still lets
+  e^(−(T − fifo)/Wq) through in time, a draining queue leaks for
+  minutes), so the threshold stands for "no request anyone would see".
+  The system p99 is the worst path completing at least that rate, so such
+  a trickle does not set the tail either. Internally the engine keeps the
+  queue model's numbers for path sums; only the snapshot says null.
 - **Synchronous calls**: an edge has a mode, "sync" (default) or "async".
   A sync call holds the caller's thread until the downstream answers, so
   a slow downstream ties up upstream capacity and failures cascade:
   - call shares: of the requests at node i (by type mix), the share calling
     edge e is f_e = Σ_t mix_t × [e carries t] × w_e / W_t, with W_t the
     total weight of the edges accepting type t (the same split routing uses)
-  - downstream time D_i = min(T_i, Σ_sync e f_e × R_to(e)), capped at the
+  - downstream time D_i = Σ_k p_k × min(T_i, d_k) over the paths k its
+    requests take below it (see per-path timeouts), each capped at the
     caller's timeout because the caller then gives up and frees the thread
   - effective service time S_eff = S + D is how long a thread is held. It
     drives capacity (c × 1000 / S_eff), ρ and Sakasegawa: a waiting request
@@ -162,13 +174,36 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     R_j = (1 − dropShare_j) × (S_eff,j + min(Wq_j, T_j)): dropped calls are
     rejected at once (fail fast), the rest hold the caller for S_eff plus
     the mean wait, which j's timeout caps
-  - timeout: a request at i fails when its wait plus D passes T, so the
-    queue's timeout formula uses the budget T − D. S itself stays outside
-    the timeout, as for a node that calls nothing; successful requests
-    take at most T + S
+  - timeout: a request at i fails when its wait plus its path's downstream
+    time passes T (per-path timeouts, below). S itself stays outside the
+    timeout, as for a node that calls nothing; successful requests take at
+    most T + S
+  - **per-path timeouts**: a node publishes, per request type, the paths a
+    sync call to it takes (`Sim.responsePaths`: {share, ms, outcome}, with
+    outcome answered, forwarded or refused): a cache's read hit, its miss
+    through the database, a dropped call at 0 ms. Each type's shares sum
+    to 1 and their mix-weighted mean is R. A caller's paths are its own
+    ways out (answered here or async at 0 ms, or a sync edge's share
+    f_e,t × each of the target's paths for t), and the queue's timeout
+    share is Σ_k p_k × P(wait > T − d_k), so a path slower than T always
+    fails while fast ones keep the mean low. The outcome follows the path:
+    of a type's requests, those on edge e time out at
+    τ_e,t = Σ_k p_k|e,t × P(wait > T − d_k), and the node sends its
+    in-time and its timed-out requests along its edges re-weighted by
+    1 − τ and τ. It also tells each target, per type, what share of each
+    flow was bound for one of the target's *answered* paths, and the
+    target (a cache) routes its live and abandoned arrivals by that share
+    instead of its own hit rate: the hits are what made it in time, the
+    abandoned load is mostly misses. A node publishes at most
+    `maxResponsePaths` (16, content/data/sim.json) per type, merging the
+    closest of one outcome (share-weighted, so R is kept). Simplifications:
+    a path's time is its mean (no spread within a path); the hint covers
+    answered versus forwarded at the next hop only, not which of several
+    forwarding edges, and applies to this tick's arrivals and backlog
+    alike
   - **one-tick lag**: nodes are served in topological order, callers before
-    their downstreams, so D uses each downstream's R from the *previous*
-    tick (`Sim.responseMs`, seeded with each node's own S). The loop is
+    their downstreams, so D uses each downstream's R (and paths) from the
+    *previous* tick (`Sim.responseMs`, seeded with each node's own S). The loop is
     negative feedback (a slower downstream makes the caller serve less,
     which unloads the downstream) and the carried N damps it; tests check
     that a busy chain settles to a steady state with D = R downstream
@@ -276,10 +311,11 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - **Snapshot** per tick: per-node {down, arrivalRate, servedRate,
   completedRate, errorRate, jobErrorRate, jobCompletedRate, enqueuedRate,
   downstreamErrorRate, wastedRate, utilization, queueDepth (a broker's
-  backlog), oldestMessageAgeMs, p50, p99, cost,
+  backlog), oldestMessageAgeMs, p50, p99 (null: no data), cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R), inCall
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
-  throughput, errorRate, errorFraction, p50, p99, cost per hour and month,
+  throughput, errorRate, errorFraction, p50, p99 (null: no data), cost per
+  hour and month,
   jobs}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
@@ -288,7 +324,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   percentiles overstates the true end-to-end percentile (tails rarely line
   up), so it is conservative. Across several
   paths, p50 is traffic-weighted over the paths that complete requests and
-  p99 is the worst such path's.
+  p99 is the worst such path's (of those completing at least
+  minMeasuredRate).
 - **Query profiles** (`content/data/query-profiles.json`): what a request
   costs a data store is the queries it runs, not only its type. A profile
   (`pk-lookup`, `indexed-range`, `aggregate-report`, `unindexed-scan`,
@@ -381,15 +418,20 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 
 ## Known issues
 
-- **Timeouts see only the mean downstream time.** A node checks its
-  timeout against D, the *mean* over all of its calls, so a slow path can
-  hide behind fast ones. Behind a cache, misses wait on the database while
-  hits answer in under a millisecond. In a read-through probe, before
-  cache-aside (app → cache → db with S = 300 ms, c = 2, at 20 reads +
-  5 writes per second), misses waited ~2.9 s against the cache's 1 s
-  timeout yet still "succeeded", because the mean is ~0.75 s. With cache-aside the same holds at the app, against its own
-  timeout. Possible fix: carry D per outcome or per path (hit, miss) and
-  apply the timeout to each.
+- **A downstream cannot single out refused-bound calls.** Per-path
+  timeouts tell a target which of its arrivals are bound for its answered
+  paths, but not which it will refuse. When a node both refuses some calls
+  (its queue is full) and is slow on the rest, the calls its callers sent
+  in time are mostly the refused-bound ones, yet it refuses its arrivals
+  evenly, so a small share of slow-path requests completes as if in time.
+  In database-cascade-cache-export.json that is ~0.3 of ~34 noticeboard
+  req/s, and its ~2 s path sets the system p99 during the export, past the
+  app's 1 s timeout. Possible fix: carry a refused share in the hint and
+  let the target drop the live class first.
+
+(Fixed in Milestone 2's wrap-up: timeouts saw only the mean downstream
+time, see per-path timeouts; latency was a number when nothing succeeded,
+see latency when nothing succeeds.)
 
 ## Hard rules
 

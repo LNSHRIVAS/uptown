@@ -326,6 +326,36 @@ export interface Sim {
    * before their downstreams. Starts at each node's own service time.
    */
   readonly responseMs: Readonly<Record<string, number>>;
+  /**
+   * The paths behind responseMs, keyed by node id, then request type: the
+   * shares of last tick's sync calls of that type to the node that took
+   * each path at and below it, and how long each held its caller, ms (a
+   * cache's read hits and misses, a dropped call at 0 ms). Each type's
+   * shares sum to 1; weighted by the node's request mix, their mean is
+   * responseMs. Callers hold each path against their own timeout (per-path
+   * timeouts, CLAUDE.md). Starts at one answered path of the node's own
+   * service time.
+   */
+  readonly responsePaths: Readonly<
+    Record<string, Readonly<Record<RequestType, readonly ResponsePath[]>>>
+  >;
+}
+
+/** A share of a node's requests and how long their downstream calls take, ms. */
+export interface DownstreamPath {
+  readonly share: number;
+  readonly ms: number;
+}
+
+/**
+ * One way a sync call can go at and below a node: the share of calls
+ * taking it, how long it holds the caller, ms, and what the node did with
+ * it: answered it itself (a cache hit, a type no edge takes, a request it
+ * handed on along an async edge), forwarded it along a sync edge, or
+ * refused it (dropped, or down: the call fails at once).
+ */
+export interface ResponsePath extends DownstreamPath {
+  readonly outcome: "answered" | "forwarded" | "refused";
 }
 
 /**
@@ -398,10 +428,15 @@ export interface NodeMetrics {
    * queueCapacity. For a broker, its backlog: messages not yet delivered.
    */
   readonly queueDepth: number;
-  /** Median response time, ms, including the time spent in sync calls (S_eff). */
-  readonly p50Ms: number;
-  /** 99th percentile response time, ms, including the time spent in sync calls (S_eff). */
-  readonly p99Ms: number;
+  /**
+   * Median response time of the requests this node served in time, ms,
+   * including the time spent in sync calls (S_eff). null (no data) when it
+   * served next to none this tick (below minMeasuredRate, @uptown/content):
+   * down, idle, or every request timing out.
+   */
+  readonly p50Ms: number | null;
+  /** 99th percentile response time, ms, as p50Ms; null when there is no data. */
+  readonly p99Ms: number | null;
   /** Running cost of this node, per hour: its instances, plus its requests at costPerMillionRequests. */
   readonly costPerHour: number;
   /**
@@ -454,10 +489,18 @@ export interface SystemTotals {
   readonly errorRate: number;
   /** errorRate / (throughput + errorRate): the share of finished requests that failed, 0–1. 0 when nothing finished. */
   readonly errorFraction: number;
-  /** End-to-end median response time of successful requests, ms (see above). 0 when nothing completed. */
-  readonly p50Ms: number;
-  /** End-to-end 99th percentile response time of successful requests, ms (see above). 0 when nothing completed. */
-  readonly p99Ms: number;
+  /**
+   * End-to-end median response time of successful requests, ms (see
+   * above). null (no data) when next to nothing succeeded this tick
+   * (throughput below minMeasuredRate, @uptown/content).
+   */
+  readonly p50Ms: number | null;
+  /**
+   * End-to-end 99th percentile response time of successful requests, ms
+   * (see above): the worst path that completes at least minMeasuredRate.
+   * null when there is no data.
+   */
+  readonly p99Ms: number | null;
   /** Total running cost, per hour. */
   readonly costPerHour: number;
   /** Total running cost, per month (costPerHour × hours per month from @uptown/content). */

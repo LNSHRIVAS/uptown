@@ -215,7 +215,7 @@ describe("a cache in the engine", () => {
     // Its wait runs up to the 1 s timeout, where requests start failing.
     expect(metrics(over, "cache").p99Ms).toBeGreaterThan(tiny.timeoutMs);
     expect(metrics(over, "cache").p99Ms).toBeGreaterThan(
-      5 * metrics(ok, "cache").p99Ms,
+      5 * metrics(ok, "cache").p99Ms!,
     );
     expect(metrics(over, "cache").errorRate).toBeGreaterThan(40);
     // It can only pass on misses of what it serves: the database is spared.
@@ -332,8 +332,13 @@ describe("cache-aside: the caller waits on the database, not the cache", () => {
       9,
     );
     expect(aside.totals.throughput).toBeCloseTo(25, 1);
-    // Read-through, by contrast, the cache's own slots wait on the database.
-    expect(metrics(through, "cache").downstreamMs).toBeGreaterThan(500);
+    // Read-through, by contrast, the cache's own slots wait on the database
+    // up to its 1 s timeout on every miss and write, and those fail there
+    // (per-path timeouts), while its hits answer in time.
+    const missShare = (20 * 0.07 + 5) / 25;
+    const t = metrics(through, "cache");
+    expect(t.downstreamMs).toBeCloseTo(missShare * cache.timeoutMs, -1);
+    expect(t.errorRate).toBeCloseTo(25 * missShare, 0);
   });
 });
 

@@ -350,7 +350,7 @@ describe("runScenario", () => {
     expect(at(50).nodes[0]!.queueDepth).toBeGreaterThan(
       at(30).nodes[0]!.queueDepth,
     );
-    expect(at(50).totals.p50Ms).toBeGreaterThan(at(10).totals.p50Ms * 10);
+    expect(at(50).totals.p50Ms!).toBeGreaterThan(at(10).totals.p50Ms! * 10);
     // At twice capacity, the queue is full and most offered load fails.
     const end = at(120);
     expect(end.nodes[0]!.utilization).toBeCloseTo(2);
@@ -402,7 +402,7 @@ describe("load-balancer-three-servers", () => {
     expect(node(95, "app1").queueDepth).toBeGreaterThan(
       2 * node(60, "app1").queueDepth,
     );
-    expect(at(95).totals.p50Ms).toBeGreaterThan(10 * at(35).totals.p50Ms);
+    expect(at(95).totals.p50Ms!).toBeGreaterThan(10 * at(35).totals.p50Ms!);
     expect(at(95).totals.throughput).toBeLessThan(30.5);
     // The backlog waits at the two servers, whose waits now reach ~13 s:
     // the slowest few percent pass their 30 s timeout and fail.
@@ -438,7 +438,7 @@ describe("load-balancer-three-servers", () => {
       expect(node(200, id).utilization).toBeCloseTo(0.8, 3);
     }
     expect(end.totals.throughput).toBeCloseTo(36, 3);
-    expect(end.totals.p50Ms).toBeCloseTo(at(35).totals.p50Ms, 0);
+    expect(end.totals.p50Ms!).toBeCloseTo(at(35).totals.p50Ms!, 0);
   });
 });
 

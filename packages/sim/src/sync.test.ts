@@ -120,8 +120,8 @@ describe("synchronous calls", () => {
     expect(calling.utilization).toBeCloseTo(alone.utilization, 2);
     expect(calling.servedRate).toBeCloseTo(alone.servedRate, 6);
     expect(calling.errorRate).toBeCloseTo(alone.errorRate, 6);
-    expect(calling.p50Ms / alone.p50Ms).toBeCloseTo(1, 1);
-    expect(calling.p99Ms / alone.p99Ms).toBeCloseTo(1, 1);
+    expect(calling.p50Ms! / alone.p50Ms!).toBeCloseTo(1, 1);
+    expect(calling.p99Ms! / alone.p99Ms!).toBeCloseTo(1, 1);
   });
 
   it("doubling a downstream's latency lowers the upstream's capacity measurably", () => {
@@ -311,7 +311,7 @@ describe("synchronous calls", () => {
         "downstreamMs",
         "servedRate",
       ] as const) {
-        const values = tail.map((s) => metrics(s, id)[key]);
+        const values = tail.map((s) => metrics(s, id)[key] ?? Number.NaN);
         const spread = Math.max(...values) - Math.min(...values);
         expect(spread, `${id}.${key}`).toBeLessThan(
           1e-6 * Math.max(1, Math.abs(values[0]!)),

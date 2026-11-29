@@ -105,8 +105,8 @@ describe("load-balancer component defaults", () => {
     expect(balancer.inCall).toBeGreaterThan(5);
     expect(balancer.inCall).toBeLessThan(10);
     expect(balancer.utilization).toBeLessThan(0.001);
-    expect(behind.totals.p50Ms - alone.totals.p50Ms).toBeGreaterThan(0);
-    expect(behind.totals.p50Ms - alone.totals.p50Ms).toBeLessThan(1);
+    expect(behind.totals.p50Ms! - alone.totals.p50Ms!).toBeGreaterThan(0);
+    expect(behind.totals.p50Ms! - alone.totals.p50Ms!).toBeLessThan(1);
   });
 });
 

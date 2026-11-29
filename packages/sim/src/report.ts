@@ -29,6 +29,8 @@ const NODE_COLUMNS: readonly Column[] = [
   { header: "queue", width: 6 },
 ];
 const SEPARATOR = " │ ";
+// A latency with no successful requests behind it (null in the snapshot).
+const NO_DATA = "—";
 const PERCENT = 100;
 const MS_PER_SECOND = 1_000;
 
@@ -74,15 +76,14 @@ export function reportHeader(topology: Topology): string {
  */
 export function reportRow(snapshot: Snapshot, jobs = false): string {
   const { totals } = snapshot;
-  const nothingDone = totals.throughput === 0;
   const system = [
     fixed(snapshot.timeSeconds, 0),
     fixed(totals.offeredRate, 1),
     fixed(totals.throughput, 1),
     fixed(totals.errorRate, 1),
     `${fixed(totals.errorFraction * PERCENT, 0)}%`,
-    nothingDone ? "—" : fixed(totals.p50Ms, 0),
-    nothingDone ? "—" : fixed(totals.p99Ms, 0),
+    totals.p50Ms === null ? NO_DATA : fixed(totals.p50Ms, 0),
+    totals.p99Ms === null ? NO_DATA : fixed(totals.p99Ms, 0),
     fixed(totals.costPerMonth, 2),
     ...(jobs
       ? [
