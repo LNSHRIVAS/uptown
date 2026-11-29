@@ -9,9 +9,12 @@ describe("every component in @uptown/content", () => {
     for (const [id, component] of Object.entries(componentDefaults)) {
       for (const [key, field] of Object.entries(component)) {
         if (typeof field !== "object") continue;
-        // Plain values; a data store's queries are counts by profile.
+        // Plain values; a data store's queries are counts by profile, a
+        // server's per-type times a map, a CDN's cached types a list.
         expect(
-          key === "queries" ? ["object"] : ["number", "boolean", "string"],
+          ["queries", "serviceTimeByType", "cachedTypes"].includes(key)
+            ? ["object"]
+            : ["number", "boolean", "string"],
           `${id}.${key}`,
         ).toContain(typeof field.value);
         expect(field.source.trim().length, `${id}.${key}`).toBeGreaterThan(10);

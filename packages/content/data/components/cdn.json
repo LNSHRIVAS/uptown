@@ -1,0 +1,38 @@
+{
+  "id": "cdn",
+  "name": "CDN (Amazon CloudFront)",
+  "serviceTimeMs": {
+    "value": 1,
+    "source": "Time an edge cache takes to start answering a hit, network to the client not counted (as for every component): Varnish Software and Intel, \"Optimizing Content Delivery Network (CDN) Performance\" (Intel Network Builders white paper, test of 13/08/2020): one Varnish CDN node (2x Xeon 6242R, 384 GB RAM, NVMe, 2x100GbE) serving 5 MB objects at 100% cache hits measured an average time to first byte of 1 ms (P99 6.36 ms) at 178.7 Gb/s. CloudFront publishes no such figure; a Varnish edge node stands in. A miss is held for the origin's response on top (the CDN is a sync caller, a reverse proxy). https://builders.intel.com/docs/networkbuilders/varnish-software-and-intel-optimizing-content-delivery-network-cdn-performance.pdf"
+  },
+  "concurrencyPerInstance": {
+    "value": 100000,
+    "source": "A managed CDN has no connection limit at town scale: CloudFront serves from hundreds of edge locations and is billed per request and byte, with no capacity to provision (Amazon CloudFront pay-as-you-go pricing, https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). A single Varnish node already serves 178.7 Gb/s of hits (Intel/Varnish white paper, as for serviceTimeMs). 100,000 connections stands in for \"unlimited\", as for the load balancer; not a measured figure."
+  },
+  "costPerInstanceHour": {
+    "value": 0,
+    "source": "CloudFront pay-as-you-go has no hourly or minimum charge: it bills requests and data transfer out (Amazon CloudFront pay-as-you-go pricing, https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). See costPerMillionRequests."
+  },
+  "costPerMillionRequests": {
+    "value": 1,
+    "source": "Amazon CloudFront pay-as-you-go, United States, Mexico and Canada: HTTPS requests $0.0100 per 10,000 (HTTP $0.0075), so $1.00 per million, billed for hits and misses alike (https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Not modeled: the always-free tier (10,000,000 requests and 1 TB a month) and data transfer out, $0.085 per GB after the first free TB, which would need bytes per request."
+  },
+  "queueCapacity": {
+    "value": 100000,
+    "source": "CloudFront documents no request queue: every request is served on a connection, and those scale with the edge network (see concurrencyPerInstance). Stand-in as large as the connection limit, so at town scale the CDN never queues or drops; not a measured figure."
+  },
+  "timeoutMs": {
+    "value": 30000,
+    "source": "CloudFront origin response timeout: \"For [response timeout,] the default is 30 seconds.\" A miss whose origin takes longer fails with a 504 (Amazon CloudFront Developer Guide, Origin settings, https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/DownloadDistValuesOrigin.html)."
+  },
+  "hitRate": {
+    "value": 0.95,
+    "min": 0.58,
+    "max": 0.99,
+    "source": "Default and top of the range: \"A static website could have a cache ratio of 95-99%, but a more dynamic website may see much lower numbers\" (Fastly blog, \"The truth about cache hit ratios\", 2017, https://www.fastly.com/blog/truth-about-cache-hit-ratios). Bottom: Facebook's photo CDN, a long tail of objects, measured \"The Edge Caches have a 58.0% hit ratio\" (Huang et al., \"An Analysis of Facebook Photo Caching\", SOSP 2013, https://www.cs.princeton.edu/~wlloyd/papers/fb-photo-caching-sosp13.pdf). A plain input for now; later it will follow from the asset set and TTLs."
+  },
+  "cachedTypes": {
+    "value": ["static"],
+    "source": "A CDN caches static assets (images, JavaScript, CSS) and passes the rest to the origin: \"Using a Content Delivery Network (CDN) optimizes the delivery of static assets on your site, speeding up page loads.\" (Heroku Dev Center, Using Amazon CloudFront CDN, https://devcenter.heroku.com/articles/using-amazon-cloudfront-cdn). Dynamic pages are not cached (CloudFront's CachingDisabled policy)."
+  }
+}

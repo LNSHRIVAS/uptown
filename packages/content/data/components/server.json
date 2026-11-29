@@ -5,6 +5,12 @@
     "value": 200,
     "source": "Heroku blog, \"Pumas, Routers & Keepalives—Oh my!\": benchmark of a \"Rails endpoint that should only take about 200 milliseconds to respond\" (P50 215 ms on a healthy router). https://www.heroku.com/blog/pumas-routers-keepalives-ohmy/"
   },
+  "serviceTimeByType": {
+    "value": {
+      "static": 6.3
+    },
+    "source": "A static file (image, JavaScript, CSS) served by the app itself through Rails' ActionDispatch::Static: a hello-world Rails app with it enabled answered \"158.8 (±15.1%) i/s\" over localhost, one request at a time (Richard Schneeman, benchmark of ActionDispatch::Static, 2015, https://gist.github.com/schneems/84e82a6fb80249ee7812), 1000 / 158.8 ≈ 6.3 ms per request through the full stack. ActionDispatch::Static answers before the router and controllers, so this is an upper bound for its work; the time to send the file to a slow client, which also holds the thread (\"Every image, every JS/CSS file served by your Rails server means spending a precious Puma thread to ship a file\", DEV Community, https://dev.to/danewu/the-code-is-fine-but-requests-queue-until-they-time-out-puma-pools-cdn-15lj), is not counted. Heroku: \"Offloading all requests for static assets from your web dynos also allows them to handle more requests for dynamic content.\" (https://devcenter.heroku.com/articles/using-amazon-cloudfront-cdn)"
+  },
   "concurrencyPerInstance": {
     "value": 3,
     "source": "Puma's default of 3 threads per process (Rails guide, Tuning Performance for Deployment: \"In the default generated configuration, it is set to 3\"). Each thread is one M/M/c server; throughput is derived as 3 × 1000 / 200 ms = 15 req/s. https://guides.rubyonrails.org/tuning_performance_for_deployment.html"

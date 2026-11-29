@@ -47,7 +47,35 @@ export function routeServed(
   /** Rate that finished its path here, by request type. */
   completed: Record<RequestType, number>;
 } {
+  const { perEdge, completed } = routeEdges(served, edges, answeredHere);
   const forwarded = new Map<string, Record<RequestType, number>>();
+  edges.forEach((edge, i) => {
+    const rates = perEdge[i]!;
+    if (!REQUEST_TYPES.some((t) => rates[t] > 0)) return;
+    let target = forwarded.get(edge.to);
+    if (target === undefined) {
+      target = { read: 0, write: 0, static: 0 };
+      forwarded.set(edge.to, target);
+    }
+    for (const type of REQUEST_TYPES) target[type] += rates[type];
+  });
+  return { forwarded, completed };
+}
+
+/**
+ * The same split as routeServed, per edge rather than per target: the rate
+ * each edge (in the order given) carries, by type, and what completes
+ * here. Lets a caller treat its sync and async edges apart.
+ */
+export function routeEdges(
+  served: TrafficMix,
+  edges: readonly Edge[],
+  answeredHere: Partial<TrafficMix> = {},
+): {
+  perEdge: Record<RequestType, number>[];
+  completed: Record<RequestType, number>;
+} {
+  const perEdge = edges.map(() => ({ read: 0, write: 0, static: 0 }));
   const completed: Record<RequestType, number> = {
     read: 0,
     write: 0,
@@ -63,17 +91,12 @@ export function routeServed(
       completed[type] += rate;
       continue;
     }
-    for (const edge of edges) {
-      if (!carries(edge, type)) continue;
-      let target = forwarded.get(edge.to);
-      if (target === undefined) {
-        target = { read: 0, write: 0, static: 0 };
-        forwarded.set(edge.to, target);
-      }
-      target[type] += (rate * weightOf(edge)) / total;
-    }
+    edges.forEach((edge, i) => {
+      if (carries(edge, type))
+        perEdge[i]![type] += (rate * weightOf(edge)) / total;
+    });
   }
-  return { forwarded, completed };
+  return { perEdge, completed };
 }
 
 /**

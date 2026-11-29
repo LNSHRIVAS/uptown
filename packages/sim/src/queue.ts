@@ -157,6 +157,25 @@ export function utilizationForQueueLength(
 }
 
 /**
+ * The effective utilization ρe in [0, upper] at which a node holds
+ * `occupancy` requests in the steady state, N(ρ) = Lq(ρ) + c·ρ·ownShare
+ * (ownShare = S / S_eff: the share of busy threads doing own work, not
+ * waiting on sync calls). The inverse of the occupancy serveQueue carries.
+ */
+export function utilizationForOccupancy(
+  occupancy: number,
+  servers: number,
+  ownShare: number,
+  upper = 1,
+): number {
+  return solveIncreasing(
+    (rho) => steadyQueueLength(rho, servers) + servers * rho * ownShare,
+    occupancy,
+    upper,
+  );
+}
+
+/**
  * The q-th percentile response time. The FIFO backlog wait is taken as
  * deterministic and only the random part of the wait as exponential, so
  * pX = S + fifo + random × ln(1 / (1 − q)): an idle node reports pX = S.

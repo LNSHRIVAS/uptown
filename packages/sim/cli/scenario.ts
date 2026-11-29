@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  hasJobs,
   parseScenario,
   reportHeader,
   reportRow,
@@ -43,7 +44,8 @@ async function main(argv: readonly string[]): Promise<number> {
     if (scenario.description !== "") console.log(scenario.description);
     console.log();
     console.log(reportHeader(scenario.topology));
-    runScenario(scenario, (snapshot) => console.log(reportRow(snapshot)));
+    const jobs = hasJobs(scenario.topology);
+    runScenario(scenario, (snapshot) => console.log(reportRow(snapshot, jobs)));
   });
   return 0;
 }
