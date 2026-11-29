@@ -18,6 +18,10 @@ function isNonNegativeFinite(x: number): boolean {
   return Number.isFinite(x) && x >= 0;
 }
 
+function isShare(x: number): boolean {
+  return Number.isFinite(x) && x >= 0 && x <= 1;
+}
+
 /**
  * Checks that a topology is well formed: unique node ids, edges that point
  * at real nodes, sane component numbers. Cycles are checked by
@@ -41,7 +45,17 @@ export function validateTopology(topology: Topology): void {
         `Node "${node.id}" has a down flag that is not true or false: ${String(node.down)}`,
       );
     }
+    if (node.hitRate !== undefined && !isShare(node.hitRate)) {
+      throw new TopologyError(
+        `Node "${node.id}" must have a hitRate between 0 and 1, got ${node.hitRate}`,
+      );
+    }
     const { spec } = node;
+    if (spec.hitRate !== undefined && !isShare(spec.hitRate)) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") must have a hitRate between 0 and 1, got ${spec.hitRate}`,
+      );
+    }
     if (
       !Number.isInteger(spec.concurrencyPerInstance) ||
       spec.concurrencyPerInstance < 1

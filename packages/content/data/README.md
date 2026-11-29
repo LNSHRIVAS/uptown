@@ -7,7 +7,9 @@ Every numeric default is stored as `{ "value": <number>, "source": "<URL or shor
 
 - `sim.json`: engine defaults (tick rate, hours per billing month).
 - `components/<id>.json`: one component kind's defaults (`ComponentDefaults` in
-  `src/index.ts`): `server` (app server) and `load-balancer`.
+  `src/index.ts`): `server` (app server), `load-balancer` and `cache`
+  (Redis). A setting the player may choose within a range (a cache's
+  `hitRate`) adds `min` and `max` beside its `value` and `source`.
 
 Example scenarios for the headless runner live in `../scenarios/`
 (`pnpm --filter @uptown/sim scenario <file>`). A scenario's own numbers

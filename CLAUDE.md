@@ -51,6 +51,26 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   split). For a load balancer this is weighted round robin as a rate split;
   in the flow model round robin and random pick give the same mean rates.
   A type no edge accepts completes at the node.
+- **Outcome routing**: before the type split, a node can split its served
+  traffic by outcome. A node with a hit rate h (`NodeInstance.hitRate`,
+  else its component's `hitRate`, default 0) answers that share of the
+  reads it serves itself: they complete there (`completedRate`). The misses
+  (1 − h) of reads and every write and static request are routed on as
+  above. Hits call nothing, so the call shares and D count only the rest:
+  a cache's D is (miss share) × R of what is behind it, and its callers see
+  R_cache ≈ S_cache + that. The hit rate is a plain input for now (a
+  sourced default and range in the cache's content); later it will follow
+  from the working set and TTL. The same split applies to abandoned load.
+- **Cache-aside**: a node whose spec has `aside` (the cache) does only its
+  own lookup. What it forwards (misses, writes) is really its caller's own
+  call to the database, so it holds none of the cache's slots and is not
+  subject to the cache's timeout: the cache's D and inCall are 0 and its
+  utilization is its lookups alone. The wait is charged to the caller: the
+  cache's R adds the forwards' wait, Σ_sync f_e × R_to(e) (uncapped), so
+  the app's D still includes miss share × R_db, its thread is held for it
+  and its own timeout applies. The topology stays app → cache → db so the
+  town can draw it. Without `aside` a node is a sync caller itself
+  (read-through).
 - **Unhealthy nodes**: a node is down when flagged `down` or run with 0
   instances (`setNodeDown(sim, id, down)` changes it during a run, scenario
   `events` too). A down node serves nothing: requests reaching it fail at
@@ -59,6 +79,14 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   handed downstream (its inCall) finish there and count as throughput,
   because the flow cannot tell whose they are; in reality its clients lose
   them too. A flagged node still bills its instances.
+  Exception: a node whose spec has `failOpen` (the cache) is *bypassed*
+  when down, as a cache-aside client treats a cache that does not answer
+  as a miss. It does no work, holds no queue and fails nothing: what
+  reaches it (and what it held) goes on along its edges with no hits,
+  and R = D, so its callers wait on the database instead. Simplification:
+  really the caller makes that fallback call itself; here the flow passes
+  through the down node, and detection is instant (a real client waits
+  out a connect timeout first). Types none of its edges accept fail there.
   A node whose spec has `healthChecks` (the load balancer) routes only to
   targets that are up, re-splitting the weights over them, and fails the
   requests of a type with no healthy target left (a 503). Simplification:
@@ -170,7 +198,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   its own work, not those in a sync call) is carried in `Sim.queues` between
   ticks as plain immutable data, so overload builds up over time and drains
   afterwards.
-- **Snapshot** per tick: per-node {down, arrivalRate, servedRate, errorRate,
+- **Snapshot** per tick: per-node {down, arrivalRate, servedRate,
+  completedRate, errorRate,
   downstreamErrorRate, wastedRate, utilization, queueDepth, p50, p99, cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R), inCall
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
@@ -191,7 +220,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   component from `packages/content`; a node may override its component's
   numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`)
   until a real component exists, and every override needs a `source` or
-  `reason`. Edges take `filter`, `mode` and `weight`; `events` mark nodes
+  `reason`. A node may set its own `hitRate` the same way
+  (`{"value": 0.9, "reason": "..."}`). Edges take `filter`, `mode` and `weight`; `events` mark nodes
   down or up at a time.
 
 ## Known issues
@@ -207,6 +237,16 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   did not change it. None of the shipped scenarios shows it. Possible
   fixes: model the downstream time as random (smooths the timeout cliff)
   or damp R.
+
+- **Timeouts see only the mean downstream time.** A node checks its
+  timeout against D, the *mean* over all of its calls, so a slow path can
+  hide behind fast ones. Behind a cache, misses wait on the database while
+  hits answer in under a millisecond. In a read-through probe, before
+  cache-aside (app → cache → db with S = 300 ms, c = 2, at 20 reads +
+  5 writes per second), misses waited ~2.9 s against the cache's 1 s
+  timeout yet still "succeeded", because the mean is ~0.75 s. With cache-aside the same holds at the app, against its own
+  timeout. Possible fix: carry D per outcome or per path (hit, miss) and
+  apply the timeout to each.
 
 ## Hard rules
 
@@ -225,7 +265,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - `pnpm install`
 - `pnpm test` — run all tests
 - `pnpm --filter @uptown/sim test` — sim tests only
-- `pnpm --filter @uptown/sim scenario <file>` — run a scenario headless and print metrics
+- `pnpm --filter @uptown/sim scenario <file> [file ...]` — run scenarios headless, one after another, and print metrics
 
 ## Current milestone
 

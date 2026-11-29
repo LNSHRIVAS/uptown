@@ -58,7 +58,8 @@ const components: Readonly<Record<string, ComponentDefaults>> =
  * sourced there. A node may override some of its component's numbers
  * ("overrides": { "serviceTimeMs": { "value": 50, "reason": "..." } }) until
  * a real component for it exists; each override must say why, with a
- * "source" or a "reason". Edges may carry a routing "weight", nodes a
+ * "source" or a "reason". A node may set its own hit rate the same way
+ * ("hitRate": { "value": 0.9, "reason": "..." }). Edges may carry a routing "weight", nodes a
  * "down" flag, and "events" mark nodes down or up during the run. Throws
  * ScenarioError (or the topology/client error) with
  * what to fix.
@@ -75,6 +76,7 @@ export function parseScenario(json: unknown): Scenario {
       );
     }
     const down = n["down"];
+    const hitRate = n["hitRate"];
     return {
       id: string(n["id"], `nodes[${i}].id`),
       spec: withOverrides(
@@ -86,6 +88,9 @@ export function parseScenario(json: unknown): Scenario {
       ...(down === undefined
         ? {}
         : { down: boolean(down, `nodes[${i}].down`) }),
+      ...(hitRate === undefined
+        ? {}
+        : { hitRate: explained(hitRate, `nodes[${i}].hitRate`) }),
     };
   });
   const edges = array(root["edges"] ?? [], "edges").map((raw, i): Edge => {
@@ -191,16 +196,24 @@ function withOverrides(
         `${path}.${key} cannot be overridden; expected one of ${OVERRIDABLE.join(", ")}`,
       );
     }
-    const o = record(value, `${path}.${key}`);
-    const why = o["source"] ?? o["reason"];
-    if (typeof why !== "string" || why.trim() === "") {
-      throw new ScenarioError(
-        `${path}.${key} needs a "source" or "reason" saying where its value comes from`,
-      );
-    }
-    patch[field] = number(o["value"], `${path}.${key}.value`);
+    patch[field] = explained(value, `${path}.${key}`);
   }
   return Object.freeze({ ...spec, ...patch });
+}
+
+/**
+ * Reads a number a scenario sets itself, { "value": number, "source" |
+ * "reason": string }, and returns the value: no number goes unexplained.
+ */
+function explained(raw: unknown, path: string): number {
+  const o = record(raw, path);
+  const why = o["source"] ?? o["reason"];
+  if (typeof why !== "string" || why.trim() === "") {
+    throw new ScenarioError(
+      `${path} needs a "source" or "reason" saying where its value comes from`,
+    );
+  }
+  return number(o["value"], `${path}.value`);
 }
 
 /**

@@ -16,5 +16,8 @@ export function componentSpecFromContent(
     queueCapacity: defaults.queueCapacity.value,
     timeoutMs: defaults.timeoutMs.value,
     healthChecks: defaults.healthChecks?.value ?? false,
+    hitRate: defaults.hitRate?.value ?? 0,
+    failOpen: defaults.failOpen?.value ?? false,
+    aside: defaults.aside?.value ?? false,
   });
 }

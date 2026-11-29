@@ -1,3 +1,4 @@
+import cacheJson from "../data/components/cache.json";
 import loadBalancerJson from "../data/components/load-balancer.json";
 import serverJson from "../data/components/server.json";
 import simJson from "../data/sim.json";
@@ -16,6 +17,15 @@ export type Source = string;
 export interface Sourced<T = number> {
   readonly value: T;
   readonly source: Source;
+}
+
+/**
+ * A sourced default that the player may set anywhere in a range: `value` is
+ * the default, `min` and `max` the range the source supports.
+ */
+export interface SourcedRange extends Sourced<number> {
+  readonly min: number;
+  readonly max: number;
 }
 
 /** Defaults for the simulation engine itself (not for any component). */
@@ -54,13 +64,30 @@ export interface ComponentDefaults {
    * only to healthy ones (a load balancer). Absent means false.
    */
   readonly healthChecks?: Sourced<boolean>;
+  /**
+   * Share of the reads a node of this kind answers itself (a cache's hit
+   * rate), 0–1, with the range the source supports. Absent means 0.
+   */
+  readonly hitRate?: SourcedRange;
+  /**
+   * Whether callers bypass the component when it is down (a cache-aside
+   * client falls back to the database). Absent means false.
+   */
+  readonly failOpen?: Sourced<boolean>;
+  /**
+   * Cache-aside: the caller makes the calls behind the component (on a miss,
+   * a write), so they hold none of its slots. Absent means false.
+   */
+  readonly aside?: Sourced<boolean>;
 }
 
 /** Defaults for every component kind, keyed by component id. */
 export const componentDefaults: {
   readonly server: ComponentDefaults;
   readonly "load-balancer": ComponentDefaults;
+  readonly cache: ComponentDefaults;
 } = {
   server: serverJson,
   "load-balancer": loadBalancerJson,
+  cache: cacheJson,
 };

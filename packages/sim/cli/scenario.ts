@@ -1,4 +1,4 @@
-// Headless scenario runner: `pnpm --filter @uptown/sim scenario <file>`.
+// Headless scenario runner: `pnpm --filter @uptown/sim scenario <file> [file ...]`.
 //
 // Lives outside src/ so the engine stays free of Node types. This is the only
 // place in the package allowed to touch the filesystem or process.
@@ -12,30 +12,39 @@ import {
 } from "../src/index";
 
 async function main(argv: readonly string[]): Promise<number> {
-  const file = argv[0];
-  if (file === undefined) {
-    console.error("Usage: pnpm --filter @uptown/sim scenario <scenario.json>");
-    return 1;
-  }
-
-  // pnpm runs package scripts from the package directory; resolve the path
-  // against the directory the user invoked pnpm from.
-  const path = resolve(process.env["INIT_CWD"] ?? process.cwd(), file);
-  let scenario;
-  try {
-    scenario = parseScenario(JSON.parse(await readFile(path, "utf8")));
-  } catch (error) {
+  if (argv.length === 0) {
     console.error(
-      `Cannot load ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      "Usage: pnpm --filter @uptown/sim scenario <scenario.json> [more.json ...]",
     );
     return 1;
   }
 
-  console.log(`${scenario.name} (${scenario.durationSeconds} s simulated)`);
-  if (scenario.description !== "") console.log(scenario.description);
-  console.log();
-  console.log(reportHeader(scenario.topology));
-  runScenario(scenario, (snapshot) => console.log(reportRow(snapshot)));
+  // pnpm runs package scripts from the package directory; resolve each path
+  // against the directory the user invoked pnpm from.
+  const cwd = process.env["INIT_CWD"] ?? process.cwd();
+  // Load every file first, so a typo in the last fails before any run prints.
+  const scenarios = [];
+  for (const file of argv) {
+    const path = resolve(cwd, file);
+    try {
+      scenarios.push(parseScenario(JSON.parse(await readFile(path, "utf8"))));
+    } catch (error) {
+      console.error(
+        `Cannot load ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    }
+  }
+
+  // Several files print one after another, e.g. a before and an after run.
+  scenarios.forEach((scenario, i) => {
+    if (i > 0) console.log();
+    console.log(`${scenario.name} (${scenario.durationSeconds} s simulated)`);
+    if (scenario.description !== "") console.log(scenario.description);
+    console.log();
+    console.log(reportHeader(scenario.topology));
+    runScenario(scenario, (snapshot) => console.log(reportRow(snapshot)));
+  });
   return 0;
 }
 
