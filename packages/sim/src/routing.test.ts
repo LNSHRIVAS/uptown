@@ -94,7 +94,7 @@ describe("routing through the engine", () => {
     expect(arrival(last, "b")).toBeCloseTo(200, 6);
     // Each app server forwards its 50 req/s of writes; db sees all 100.
     expect(arrival(last, "db")).toBeCloseTo(100, 6);
-    expect(last.totals.completedRate).toBeCloseTo(400, 6);
+    expect(last.totals.throughput).toBeCloseTo(400, 6);
   });
 
   it("forwards served traffic only: what a node fails never reaches downstream", () => {

@@ -166,7 +166,7 @@ describe("traffic flow", () => {
     // 2 instances × 100 req/s = 200 req/s capacity.
     expect(app.utilization).toBeCloseTo(0.25);
     expect(snapshot.totals.offeredRate).toBe(50);
-    expect(snapshot.totals.completedRate).toBeCloseTo(50, 6);
+    expect(snapshot.totals.throughput).toBeCloseTo(50, 6);
   });
 
   it("warms up: requests in service take about S to come out, so the first tick serves less", () => {
@@ -200,7 +200,7 @@ describe("traffic flow", () => {
     expect(metrics(snapshot, "app").arrivalRate).toBeCloseTo(40, 6);
     expect(metrics(snapshot, "db").arrivalRate).toBeCloseTo(10, 6);
     // Reads end at app, statics at cdn, writes at db: all 100 complete.
-    expect(snapshot.totals.completedRate).toBeCloseTo(100, 6);
+    expect(snapshot.totals.throughput).toBeCloseTo(100, 6);
   });
 
   it("splits a request type evenly across the edges that accept it", () => {
@@ -260,7 +260,7 @@ describe("traffic flow", () => {
     expect(app.errorRate).toBeCloseTo(250 - app.servedRate, 6);
     // Only what app served reaches the database.
     expect(metrics(last, "db").arrivalRate).toBeCloseTo(app.servedRate, 6);
-    expect(last.totals.completedRate).toBeCloseTo(app.servedRate, 6);
+    expect(last.totals.throughput).toBeCloseTo(app.servedRate, 6);
   });
 
   it("conserves requests once queues are full: offered = completed + errors", () => {
@@ -276,7 +276,7 @@ describe("traffic flow", () => {
     };
     const { snapshots } = run(start(t, { seed: 1 }), 50, t.ingress);
     const { totals } = snapshots.at(-1)!;
-    expect(totals.completedRate + totals.errorRate).toBeCloseTo(
+    expect(totals.throughput + totals.errorRate).toBeCloseTo(
       totals.offeredRate,
     );
     expect(totals.errorRate).toBeGreaterThan(0);
