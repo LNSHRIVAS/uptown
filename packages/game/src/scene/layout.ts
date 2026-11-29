@@ -13,8 +13,9 @@
 //   v = y × row × √2 (theme.layout.cell, in floor grid cells).
 // - The world, (x, y, z), y up: the plan turned 45° so the blocks and the
 //   floor grid stay square to the world axes, as in any isometric game:
-//   x = (u + v) / √2, z = (v − u) / √2. A node therefore sits on a grid
-//   corner and a cable runs along the grid's diagonals.
+//   x = (u + v) / √2, z = (v − u) / √2. The floor and its grid are laid
+//   along the plan, so a node sits on a grid corner and every cable runs
+//   along a grid line.
 import type { DataCenterMap, MapEdge } from "../worker-api";
 import { kindStyle, theme as defaultTheme, type Theme } from "./theme";
 
@@ -70,12 +71,13 @@ export interface PlanBounds {
   readonly maxV: number;
 }
 
-/** A rectangle on the world's ground. */
-export interface Bounds {
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minZ: number;
-  readonly maxZ: number;
+/** The floor: a rectangle on the plan, centred on a grid corner. */
+export interface Floor {
+  /** Its centre on the plan, a whole number of grid cells from the origin. */
+  readonly centre: PlanPoint;
+  /** Its size along u and along v, a whole number of grid cells each. */
+  readonly width: number;
+  readonly depth: number;
 }
 
 export interface SceneLayout {
@@ -85,8 +87,8 @@ export interface SceneLayout {
   readonly cables: readonly Cable[];
   /** What the node centres span on the plan. */
   readonly bounds: PlanBounds;
-  /** The floor: square to the world, past the nodes by the ground margin. */
-  readonly ground: Bounds;
+  /** The floor: along the plan, past the nodes by the ground margin. */
+  readonly floor: Floor;
 }
 
 /** Kinds the automatic layout puts in the rightmost column when nothing follows them. */
@@ -256,22 +258,23 @@ export function layoutScene(
   });
 
   const bounds = planBoundsOf(nodes);
+  // Snapped to whole cells, so the grid's lines (drawn from the floor's
+  // centre) pass through the nodes.
+  const cell = t.grid.cellSize;
+  const snap = (x: number) => Math.round(x / cell) * cell;
+  const cells = (x: number) => 2 * Math.ceil(x / 2 / cell) * cell;
   const m = t.layout.groundMargin;
-  const corners = [
-    { u: bounds.minU, v: bounds.minV },
-    { u: bounds.minU, v: bounds.maxV },
-    { u: bounds.maxU, v: bounds.minV },
-    { u: bounds.maxU, v: bounds.maxV },
-  ].map((p) => toWorld(p));
   return {
     nodes,
     cables,
     bounds,
-    ground: {
-      minX: Math.min(...corners.map((c) => c.x)) - m,
-      maxX: Math.max(...corners.map((c) => c.x)) + m,
-      minZ: Math.min(...corners.map((c) => c.z)) - m,
-      maxZ: Math.max(...corners.map((c) => c.z)) + m,
+    floor: {
+      centre: {
+        u: snap((bounds.minU + bounds.maxU) / 2),
+        v: snap((bounds.minV + bounds.maxV) / 2),
+      },
+      width: cells(bounds.maxU - bounds.minU + 2 * m + 2 * cell),
+      depth: cells(bounds.maxV - bounds.minV + 2 * m + 2 * cell),
     },
   };
 }
