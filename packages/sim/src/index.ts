@@ -25,7 +25,14 @@ export {
   type QueueInput,
   type QueueResult,
 } from "./queue";
+export { reportHeader, reportRow } from "./report";
 export { carries, routeServed } from "./routing";
+export {
+  parseScenario,
+  runScenario,
+  ScenarioError,
+  type Scenario,
+} from "./scenario";
 export {
   createRng,
   nextFloat,

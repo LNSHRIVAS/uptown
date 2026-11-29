@@ -134,7 +134,7 @@ function validateCurve(client: Client): void {
       `Client "${client.id}" has unknown rate kind "${String((rate as { kind: unknown }).kind)}"; expected constant or piecewise`,
     );
   }
-  if (rate.points.length === 0) {
+  if (!Array.isArray(rate.points) || rate.points.length === 0) {
     throw new ClientError(
       `Client "${client.id}" has a piecewise rate with no points`,
     );
