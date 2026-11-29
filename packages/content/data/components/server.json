@@ -5,9 +5,9 @@
     "value": 200,
     "source": "Heroku blog, \"Pumas, Routers & Keepalives—Oh my!\": benchmark of a \"Rails endpoint that should only take about 200 milliseconds to respond\" (P50 215 ms on a healthy router). https://www.heroku.com/blog/pumas-routers-keepalives-ohmy/"
   },
-  "throughputPerInstance": {
-    "value": 15,
-    "source": "Derived: Puma's default of 3 threads per process (Rails guide, Tuning Performance for Deployment: \"In the default generated configuration, it is set to 3\", https://guides.rubyonrails.org/tuning_performance_for_deployment.html) × 1 / 200 ms service time = 15 req/s per instance"
+  "concurrencyPerInstance": {
+    "value": 3,
+    "source": "Puma's default of 3 threads per process (Rails guide, Tuning Performance for Deployment: \"In the default generated configuration, it is set to 3\"). Each thread is one M/M/c server; throughput is derived as 3 × 1000 / 200 ms = 15 req/s. https://guides.rubyonrails.org/tuning_performance_for_deployment.html"
   },
   "costPerInstanceHour": {
     "value": 0.034,

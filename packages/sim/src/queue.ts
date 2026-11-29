@@ -1,54 +1,69 @@
-// The generic queueing node: one tick of a pool of c identical instances in
-// front of a shared, bounded FIFO queue. Pure functions over plain numbers.
+// The generic queueing node: c parallel servers (threads) in front of one
+// shared, bounded FIFO queue. Pure functions over plain numbers.
 //
-// Two regimes (CLAUDE.md, Simulation model):
-// - Steady state (no backlog, ρ < 1): waiting time from the Sakasegawa M/M/c
-//   approximation. Requests whose wait would exceed the timeout fail.
-// - Backlogged (ρ ≥ 1, or still draining an earlier backlog): the queue is
-//   tracked as a request count that grows by (λ − capacity) × dt, waiting
-//   time is backlog / capacity, and the queue is bounded both by its capacity
-//   (excess dropped) and by the timeout (requests that cannot be served in
-//   time fail).
+// One continuous model on both sides of ρ = 1, the pointwise stationary
+// fluid flow approximation (PSFFA; Wang, Chen & Lin, "Pointwise stationary
+// fluid flow approximation for nonstationary queueing systems", 1996, after
+// Tipper & Sundareshan 1990):
+//
+// - The node carries N, the requests at it (waiting or in service), from tick
+//   to tick. N is a state, so it can only move over time.
+// - N determines an effective server utilization ρe: the one whose
+//   steady-state M/M/c occupancy N(ρ) = Lq(ρ) + c·ρ equals N, with Lq from
+//   Sakasegawa. The servers complete c·ρe / S requests per second.
+// - Each tick solves N' = N + (λ − capacity·ρe(N'))·dt (backward Euler, so
+//   it is stable however short S is relative to the tick).
+//
+// Below saturation N settles at the steady state, where ρe = λ / capacity
+// and the queue is λ·Wq. Above it, N keeps growing and ρe approaches 1. At
+// ρ = 0.99 and ρ = 1.01 the drift differs by 2% of capacity, so the two
+// evolve almost alike. The waiting queue Lq never exceeds the queue
+// capacity: arrivals that would overflow it are dropped.
 
 /** Everything one node needs for one tick. Units: req/s, ms, s, requests. */
 export interface QueueInput {
   /** λ: requests arriving per second this tick. */
   readonly arrivalRate: number;
-  /** c: identical instances serving the queue. */
-  readonly instances: number;
-  /** μ: requests one instance completes per second. */
-  readonly throughputPerInstance: number;
-  /** S: mean service time without queueing, ms. */
+  /** c: parallel servers, instances × concurrency per instance. */
+  readonly servers: number;
+  /** S: mean time one server takes per request, ms. */
   readonly serviceTimeMs: number;
-  /** Most requests that can wait in the queue. */
+  /** Most requests that can wait in the queue (not counting those in service). */
   readonly queueCapacity: number;
-  /** A request that would wait longer than this fails, ms. */
+  /** A request that waits longer than this fails, ms. */
   readonly timeoutMs: number;
   /** Length of the tick, s. */
   readonly dtSeconds: number;
-  /** Requests already queued from earlier ticks. */
-  readonly backlog: number;
+  /** N: requests at the node (waiting or in service) from earlier ticks. */
+  readonly inSystem: number;
 }
 
 /** What happened at the node this tick. Rates are averaged over the tick. */
 export interface QueueResult {
   readonly arrivalRate: number;
-  /** Requests completed per second (forwarded downstream). */
+  /** Requests completed in time per second (forwarded downstream). */
   readonly servedRate: number;
-  /** Requests per second that did not fit in the queue. */
+  /** Requests per second turned away because the queue was full. */
   readonly droppedRate: number;
   /** Requests per second that waited past the timeout. */
   readonly timedOutRate: number;
   /** droppedRate + timedOutRate. */
   readonly errorRate: number;
-  /** ρ = λ / (c × μ). Can exceed 1. */
+  /** ρ = λ / capacity. Can exceed 1. */
   readonly utilization: number;
-  /** Requests left queued at the end of the tick, carried to the next one. */
-  readonly backlog: number;
-  /** Mean requests waiting: the backlog, or λ × Wq in steady state. */
+  /** N at the end of the tick, carried to the next one. */
+  readonly inSystem: number;
+  /** Lq: requests waiting (not in service) at the end of the tick. */
   readonly queueDepth: number;
-  /** Wq: mean queueing delay, ms. */
+  /** Mean queueing delay of a request leaving now, ms: fifoWaitMs + randomWaitMs. */
   readonly waitMs: number;
+  /**
+   * The part of the wait that is a backlog ahead of you in FIFO order,
+   * nearly deterministic: the wait beyond what the current load alone causes.
+   */
+  readonly fifoWaitMs: number;
+  /** The part of the wait from the current load's randomness, Sakasegawa Wq. Exponential. */
+  readonly randomWaitMs: number;
   /** W = S + Wq: mean response time, ms. */
   readonly responseMs: number;
   readonly p50Ms: number;
@@ -56,113 +71,185 @@ export interface QueueResult {
 }
 
 const MS_PER_SECOND = 1_000;
+// Bisection on a [0, 1] interval: 2^-100 is far below double precision, so
+// the search always ends at the closest representable answer.
+const BISECTION_STEPS = 100;
+
+/** Sakasegawa's exponent √(2(c+1)): Lq ≈ ρ^k / (1 − ρ). */
+function sakasegawaExponent(servers: number): number {
+  return Math.sqrt(2 * (servers + 1));
+}
 
 /**
  * Sakasegawa's (1977) approximation of the mean M/M/c waiting time,
- * Wq ≈ S × ρ^(√(2(c+1)) − 1) / (c × (1 − ρ)). Exact for c = 1. Only valid
- * for 0 ≤ ρ < 1; returns Infinity at or above saturation.
+ * Wq ≈ S × ρ^(√(2(c+1)) − 1) / (c × (1 − ρ)). Exact for c = 1.
+ * Returns Infinity at or above saturation.
  */
 export function sakasegawaWaitMs(
   utilization: number,
-  instances: number,
+  servers: number,
   serviceTimeMs: number,
 ): number {
   if (utilization <= 0) return 0;
   if (utilization >= 1) return Number.POSITIVE_INFINITY;
-  const exponent = Math.sqrt(2 * (instances + 1)) - 1;
   return (
-    (serviceTimeMs * utilization ** exponent) / (instances * (1 - utilization))
+    (serviceTimeMs * utilization ** (sakasegawaExponent(servers) - 1)) /
+    (servers * (1 - utilization))
   );
 }
 
 /**
- * The q-th percentile response time. Service time is taken as fixed and only
- * the queueing delay as exponential with mean Wq, so
- * pX = S + Wq × ln(1 / (1 − q)): an idle node reports pX = S. Requests that
- * would wait past the timeout fail rather than succeed slowly, so the
- * queueing part is capped at the timeout.
+ * Steady-state mean number of waiting requests, Lq = λ × Wq, which with
+ * Sakasegawa's Wq is ρ^√(2(c+1)) / (1 − ρ). Independent of S.
+ */
+export function steadyQueueLength(
+  utilization: number,
+  servers: number,
+): number {
+  if (utilization <= 0) return 0;
+  if (utilization >= 1) return Number.POSITIVE_INFINITY;
+  return utilization ** sakasegawaExponent(servers) / (1 - utilization);
+}
+
+/** The utilization ρ in [0, 1) whose steady-state queue length is `queueLength`. */
+export function utilizationForQueueLength(
+  queueLength: number,
+  servers: number,
+): number {
+  return solveIncreasing(
+    (rho) => steadyQueueLength(rho, servers),
+    queueLength,
+    1,
+  );
+}
+
+/**
+ * The q-th percentile response time. The FIFO backlog wait is taken as
+ * deterministic and only the random part of the wait as exponential, so
+ * pX = S + fifo + random × ln(1 / (1 − q)): an idle node reports pX = S.
+ * Requests that would wait past the timeout fail rather than succeed slowly,
+ * so the wait is capped at the timeout.
  */
 export function latencyPercentileMs(
   serviceTimeMs: number,
-  waitMs: number,
+  fifoWaitMs: number,
+  randomWaitMs: number,
   quantile: number,
   timeoutMs: number,
 ): number {
-  const tail = waitMs * Math.log(1 / (1 - quantile));
-  return serviceTimeMs + Math.min(tail, timeoutMs);
+  const wait = fifoWaitMs + randomWaitMs * Math.log(1 / (1 - quantile));
+  return serviceTimeMs + Math.min(wait, timeoutMs);
 }
 
 /** Runs one node for one tick. Does not modify its input. */
 export function serveQueue(input: QueueInput): QueueResult {
   const {
     arrivalRate,
-    instances,
-    throughputPerInstance,
+    servers,
     serviceTimeMs,
     queueCapacity,
     timeoutMs,
     dtSeconds,
-    backlog,
+    inSystem,
   } = input;
-  const capacity = instances * throughputPerInstance;
+  const capacity = (servers * MS_PER_SECOND) / serviceTimeMs;
   const utilization = arrivalRate / capacity;
 
-  let servedRate: number;
-  let droppedRate = 0;
-  let timedOutRate: number;
-  let nextBacklog = 0;
-  let queueDepth: number;
-  let waitMs: number;
+  // Occupancy at effective utilization ρe, and what is left after a tick of
+  // service at that utilization. Both increase with ρe.
+  const occupancy = (rho: number) =>
+    steadyQueueLength(rho, servers) + servers * rho;
+  const afterTick = (rho: number) =>
+    occupancy(rho) + capacity * rho * dtSeconds;
 
-  if (backlog <= 0 && utilization < 1) {
-    // Steady state. The queue holds λ × Wq requests on average (Little's
-    // law) but none is carried over: the flow model serves them within it.
-    waitMs = sakasegawaWaitMs(utilization, instances, serviceTimeMs);
-    // With an exponential wait of mean Wq, P(wait > T) = e^(−T / Wq).
-    const timedOutShare = waitMs > 0 ? Math.exp(-timeoutMs / waitMs) : 0;
-    timedOutRate = arrivalRate * timedOutShare;
-    servedRate = arrivalRate - timedOutRate;
-    queueDepth = (arrivalRate * waitMs) / MS_PER_SECOND;
+  // The highest ρe the queue can hold: Lq(ρe) = queueCapacity.
+  const fullRho = utilizationForQueueLength(queueCapacity, servers);
+  const available = inSystem + arrivalRate * dtSeconds;
+  let rho: number;
+  let dropped = 0;
+  if (afterTick(fullRho) <= available) {
+    // The queue fills up: the servers run at fullRho and the rest is turned away.
+    rho = fullRho;
+    dropped = available - afterTick(fullRho);
   } else {
-    // Backlogged: count requests through the tick.
-    const waiting = backlog + arrivalRate * dtSeconds;
-    const served = Math.min(waiting, capacity * dtSeconds);
-    let left = waiting - served;
-    const dropped = Math.max(0, left - queueCapacity);
-    left -= dropped;
-    // FIFO: only the first capacity × T queued requests start within T.
-    const servableInTime = (capacity * timeoutMs) / MS_PER_SECOND;
-    const timedOut = Math.max(0, left - servableInTime);
-    left -= timedOut;
-
-    servedRate = served / dtSeconds;
-    droppedRate = dropped / dtSeconds;
-    timedOutRate = timedOut / dtSeconds;
-    nextBacklog = left;
-    queueDepth = left;
-    const backlogWaitMs = (left / capacity) * MS_PER_SECOND;
-    // While draining below saturation, steady-state queueing still applies.
-    waitMs = Math.max(
-      backlogWaitMs,
-      utilization < 1
-        ? sakasegawaWaitMs(utilization, instances, serviceTimeMs)
-        : 0,
-    );
+    rho = solveIncreasing(afterTick, available, fullRho);
   }
+  const nextInSystem = Math.min(occupancy(rho), available);
+  // Conservation: what came in and did not stay or get dropped left served.
+  const outflowRate =
+    Math.max(0, available - nextInSystem - dropped) / dtSeconds;
+  const queueDepth = Math.min(steadyQueueLength(rho, servers), queueCapacity);
 
-  const errorRate = droppedRate + timedOutRate;
+  // Mean wait (Little's law over the requests leaving now), split into the
+  // random part the current load alone would cause and a FIFO backlog part.
+  const waitMs =
+    outflowRate > 0 ? (queueDepth / outflowRate) * MS_PER_SECOND : 0;
+  // The random part is what the queue would hold in steady state at the
+  // lower of the arrival utilization and the servers' effective one. While
+  // draining (arrivals below ρe) the rest is a FIFO backlog. Using the lower
+  // of the two keeps it continuous across ρ = 1.
+  const randomWaitMs = Math.min(
+    waitMs,
+    sakasegawaWaitMs(Math.min(utilization, rho), servers, serviceTimeMs),
+  );
+  const fifoWaitMs = waitMs - randomWaitMs;
+
+  // Requests leaving now that waited longer than the timeout have failed:
+  // P(fifo + Exp(random) > T). For the steady state this is e^(−T/Wq).
+  let timedOutShare: number;
+  if (fifoWaitMs >= timeoutMs) timedOutShare = 1;
+  else if (randomWaitMs > 0)
+    timedOutShare = Math.exp(-(timeoutMs - fifoWaitMs) / randomWaitMs);
+  else timedOutShare = 0;
+
+  const timedOutRate = outflowRate * timedOutShare;
+  const droppedRate = dropped / dtSeconds;
   return {
     arrivalRate,
-    servedRate,
+    servedRate: outflowRate - timedOutRate,
     droppedRate,
     timedOutRate,
-    errorRate,
+    errorRate: droppedRate + timedOutRate,
     utilization,
-    backlog: nextBacklog,
+    inSystem: nextInSystem,
     queueDepth,
     waitMs,
+    fifoWaitMs,
+    randomWaitMs,
     responseMs: serviceTimeMs + waitMs,
-    p50Ms: latencyPercentileMs(serviceTimeMs, waitMs, 0.5, timeoutMs),
-    p99Ms: latencyPercentileMs(serviceTimeMs, waitMs, 0.99, timeoutMs),
+    p50Ms: latencyPercentileMs(
+      serviceTimeMs,
+      fifoWaitMs,
+      randomWaitMs,
+      0.5,
+      timeoutMs,
+    ),
+    p99Ms: latencyPercentileMs(
+      serviceTimeMs,
+      fifoWaitMs,
+      randomWaitMs,
+      0.99,
+      timeoutMs,
+    ),
   };
+}
+
+/**
+ * Finds x in [0, upper] with f(x) = target for an increasing f, by bisection.
+ * Returns the lower end of the final bracket, so f(x) ≤ target. Deterministic.
+ */
+function solveIncreasing(
+  f: (x: number) => number,
+  target: number,
+  upper: number,
+): number {
+  if (target <= 0) return 0;
+  let lo = 0;
+  let hi = upper;
+  for (let i = 0; i < BISECTION_STEPS; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) <= target) lo = mid;
+    else hi = mid;
+  }
+  return lo;
 }

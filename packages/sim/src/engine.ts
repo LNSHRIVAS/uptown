@@ -92,7 +92,7 @@ export function step(sim: Sim): StepResult {
       sim.queues[id] ?? emptyMix(),
       dtSeconds,
     );
-    queues[id] = result.backlog;
+    queues[id] = result.atNode;
     nodeMetrics.push(result.metrics);
     errorRate += result.metrics.errorRate;
     costPerHour += result.metrics.costPerHour;
@@ -164,27 +164,25 @@ function carries(edge: Edge, type: RequestType): boolean {
 
 /**
  * One node for one tick: runs the queueing model on the node's total load,
- * then splits served, failed and still-queued requests across request types
- * in proportion to each type's share of what was waiting (queued + arrived).
+ * then splits served and still-present requests across request types in
+ * proportion to each type's share of what was at the node (present + arrived).
  */
 function serveNode(
   node: NodeInstance,
   arrival: TrafficMix,
   queued: TrafficMix,
   dtSeconds: number,
-): { metrics: NodeMetrics; served: TrafficMix; backlog: TrafficMix } {
+): { metrics: NodeMetrics; served: TrafficMix; atNode: TrafficMix } {
   const { spec, instances } = node;
   const arrivalRate = sumMix(arrival);
-  const backlog = sumMix(queued);
   const q = serveQueue({
     arrivalRate,
-    instances,
-    throughputPerInstance: spec.throughputPerInstance,
+    servers: instances * spec.concurrencyPerInstance,
     serviceTimeMs: spec.serviceTimeMs,
     queueCapacity: spec.queueCapacity,
     timeoutMs: spec.timeoutMs,
     dtSeconds,
-    backlog,
+    inSystem: sumMix(queued),
   });
 
   const waiting = mapMix((t) => queued[t] + arrival[t] * dtSeconds);
@@ -194,7 +192,7 @@ function serveNode(
 
   return {
     served: mapMix((t) => q.servedRate * share(t)),
-    backlog: Object.freeze(mapMix((t) => q.backlog * share(t))),
+    atNode: Object.freeze(mapMix((t) => q.inSystem * share(t))),
     metrics: Object.freeze({
       nodeId: node.id,
       arrivalRate,

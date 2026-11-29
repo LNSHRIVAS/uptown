@@ -33,10 +33,13 @@ export const simDefaults: SimDefaults = simJson;
 export interface ComponentDefaults {
   readonly id: string;
   readonly name: string;
-  /** S: mean time to serve one request with no queueing, in ms. */
+  /** S: mean time one server (thread) takes per request, in ms. */
   readonly serviceTimeMs: Sourced<number>;
-  /** μ: requests one instance completes per second at full utilization. */
-  readonly throughputPerInstance: Sourced<number>;
+  /**
+   * Requests one instance works on in parallel (threads). Throughput is not
+   * stored: the sim derives it as concurrency × 1000 / S.
+   */
+  readonly concurrencyPerInstance: Sourced<number>;
   /** Cost of running one instance for an hour, in US dollars. */
   readonly costPerInstanceHour: Sourced<number>;
   /** Requests that can wait in the queue before new ones are dropped. */

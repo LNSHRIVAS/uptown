@@ -27,15 +27,21 @@ export type TrafficMix = Readonly<Record<RequestType, number>>;
 export interface ComponentSpec {
   readonly id: string;
   readonly name: string;
-  /** μ: requests one instance completes per second at full utilization. */
-  readonly throughputPerInstance: number;
-  /** S: mean time to serve one request with no queueing, in ms. */
+  /**
+   * Requests one instance works on in parallel (e.g. Puma threads). Each is
+   * one M/M/c server, so a node has c = instances × concurrencyPerInstance.
+   */
+  readonly concurrencyPerInstance: number;
+  /**
+   * S: mean time one server takes per request, in ms. Throughput is derived
+   * from it, μ = concurrencyPerInstance × 1000 / S, so the two never disagree.
+   */
   readonly serviceTimeMs: number;
   /** Cost of running one instance for an hour. */
   readonly costPerInstanceHour: number;
   /**
    * Requests that can wait in the node's queue (shared by all instances).
-   * Arrivals that do not fit are dropped as errors. A whole number ≥ 0.
+   * Arrivals that do not fit are dropped as errors. A whole number ≥ 1.
    */
   readonly queueCapacity: number;
   /** A request that would wait longer than this fails as a timeout, in ms. */
@@ -95,9 +101,9 @@ export interface Sim {
   readonly tick: number;
   readonly rng: RngState;
   /**
-   * Requests waiting in each node's queue at the end of the last tick, by
-   * request type, keyed by node id. Only overload (or draining after it)
-   * leaves a backlog; below saturation queueing is steady-state and empty here.
+   * Requests at each node (waiting or in service) at the end of the last
+   * tick, by request type, keyed by node id. This is the queue state that
+   * makes load build up and drain over time instead of jumping.
    */
   readonly queues: Readonly<Record<string, TrafficMix>>;
 }
@@ -111,12 +117,9 @@ export interface NodeMetrics {
   readonly servedRate: number;
   /** Rate that failed at this node (dropped or timed out), req/s. */
   readonly errorRate: number;
-  /** ρ = λ / (c × μ). Can exceed 1 when overloaded. */
+  /** ρ = λ / capacity. Can exceed 1 when overloaded. */
   readonly utilization: number;
-  /**
-   * Requests waiting in this node's queue: the backlog when overloaded,
-   * otherwise the steady-state mean λ × Wq (Little's law).
-   */
+  /** Requests waiting (not in service) in this node's queue. Never above queueCapacity. */
   readonly queueDepth: number;
   /** Median response time, ms. */
   readonly p50Ms: number;

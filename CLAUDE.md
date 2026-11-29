@@ -48,22 +48,38 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   carry traffic (optionally filtered by request type: read/write/static).
 - **Each tick**, for every node in topological order:
   - arrival rate λ = sum of inbound rates
-  - capacity = instances × per-instance throughput μ
+  - servers c = instances × concurrencyPerInstance (e.g. Puma threads);
+    capacity = c × 1000 / S (throughput is derived from S, never stored)
   - utilization ρ = λ / capacity
-  - if ρ < 1: queueing wait via Sakasegawa M/M/c approximation
-    `Wq ≈ S × ρ^(√(2(c+1)) − 1) / (c × (1 − ρ))`, response time W = S + Wq
-  - if ρ ≥ 1: backlog grows by (λ − capacity) × dt; wait = backlog / capacity;
-    bounded queue => excess is dropped as errors; requests whose wait exceeds
-    the timeout count as errors
+  - one continuous queue model on both sides of ρ = 1 (pointwise stationary
+    fluid flow approximation): the node carries N, requests waiting or in
+    service, between ticks. N maps to an effective utilization ρe whose
+    steady-state M/M/c occupancy is N, using Sakasegawa
+    `Lq ≈ ρ^√(2(c+1)) / (1 − ρ)` (i.e. `Wq ≈ S × ρ^(√(2(c+1)) − 1) / (c × (1 − ρ))`).
+    Each tick solves N' = N + (λ − capacity × ρe(N')) × dt (backward Euler).
+    Below saturation N settles at the steady state (queue = λ·Wq); at or
+    above it the queue keeps filling. It never jumps.
+  - bounded queue: the waiting queue never exceeds queueCapacity; arrivals
+    that would overflow it are dropped as errors
+  - timeouts: of the requests leaving the queue, the share whose wait passes
+    the timeout counts as errors, P(fifo + Exp(random) > T). In the steady
+    state this is e^(−T/Wq), an approximation of the exact M/M/c tail
+    C(c, ρ) × e^(−(cμ − λ)T) (C = Erlang C). It is conservative (overstates
+    timeouts) when T is short next to Wq, and matches the exact tail at heavy
+    load (C → 1), where timeouts matter. When T ≫ Wq at lighter load it
+    understates them, but both are then negligible
   - forward served rate downstream
-- **Latency percentiles**: service time S is taken as fixed and only the
-  queueing delay as exponential with mean Wq, so
-  pX = S + Wq × ln(1 / (1 − q)): p50 = S + Wq·ln2, p99 = S + Wq·ln100.
-  An idle node reports p99 ≈ S. Successful requests never wait past the
-  timeout, so the queueing part is capped at it. Document any change to this.
-- **Queue state**: each node's backlog (requests waiting, by request type) is
-  carried in `Sim.queues` between ticks as plain immutable data, so overload
-  builds up over time and drains afterwards.
+- **Latency percentiles**: service time S is taken as fixed. The wait splits
+  into a random part (Sakasegawa Wq at min(ρ, ρe), exponential) and a FIFO
+  backlog part (the rest, nearly deterministic, e.g. while draining), so
+  pX = S + fifo + random × ln(1 / (1 − q)). In the steady state that is
+  p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle node reports p99 = S;
+  draining gives p50 ≈ p99 ≈ S + backlog/capacity plus the small tail.
+  Successful requests never wait past the timeout, so the wait is capped at
+  it. Document any change to this.
+- **Queue state**: each node's N (by request type) is carried in
+  `Sim.queues` between ticks as plain immutable data, so overload builds up
+  over time and drains afterwards.
 - **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
   utilization, queueDepth, p50, p99, cost}, plus system totals.
 

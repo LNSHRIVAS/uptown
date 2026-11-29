@@ -3,186 +3,348 @@ import {
   latencyPercentileMs,
   sakasegawaWaitMs,
   serveQueue,
+  steadyQueueLength,
+  utilizationForQueueLength,
   type QueueInput,
+  type QueueResult,
 } from "./queue";
 
 // Test fixtures, not defaults: real component numbers live in @uptown/content.
 const S = 20; // ms
 const base: QueueInput = {
   arrivalRate: 0,
-  instances: 1,
-  throughputPerInstance: 50, // = 1 / S, so one instance is one M/M/1 server
+  servers: 1, // capacity = 1 × 1000 / 20 ms = 50 req/s
   serviceTimeMs: S,
   queueCapacity: 100,
   timeoutMs: 1_000,
   dtSeconds: 0.1,
-  backlog: 0,
+  inSystem: 0,
 };
 
-function at(utilization: number, overrides: Partial<QueueInput> = {}) {
-  const input = { ...base, ...overrides };
-  const capacity = input.instances * input.throughputPerInstance;
-  return serveQueue({ ...input, arrivalRate: utilization * capacity });
+function capacityOf(input: QueueInput): number {
+  return (input.servers * 1_000) / input.serviceTimeMs;
+}
+
+/** Runs the same load for `ticks` ticks, carrying the queue, and returns every tick. */
+function simulate(
+  input: QueueInput,
+  ticks: number,
+  utilization?: number,
+): QueueResult[] {
+  const arrivalRate =
+    utilization === undefined
+      ? input.arrivalRate
+      : utilization * capacityOf(input);
+  const out: QueueResult[] = [];
+  let inSystem = input.inSystem;
+  for (let i = 0; i < ticks; i++) {
+    const r = serveQueue({ ...input, arrivalRate, inSystem });
+    out.push(r);
+    inSystem = r.inSystem;
+  }
+  return out;
+}
+
+/** The result after a long run at a fixed utilization: the steady state. */
+function settled(utilization: number, overrides: Partial<QueueInput> = {}) {
+  return simulate({ ...base, ...overrides }, 3_000, utilization).at(-1)!;
+}
+
+function relativeDiff(a: number, b: number): number {
+  return Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-9);
 }
 
 describe("Sakasegawa M/M/c waiting time", () => {
-  it("is exact M/M/1 for one instance: Wq = S × ρ / (1 − ρ)", () => {
+  it("is exact M/M/1 for one server: Wq = S × ρ / (1 − ρ)", () => {
     for (const rho of [0.1, 0.5, 0.9]) {
       expect(sakasegawaWaitMs(rho, 1, S)).toBeCloseTo((S * rho) / (1 - rho));
     }
   });
 
-  it("is zero with no load and grows without bound as ρ → 1", () => {
-    expect(sakasegawaWaitMs(0, 1, S)).toBe(0);
-    expect(sakasegawaWaitMs(0.99, 1, S)).toBeGreaterThan(90 * S);
-    expect(sakasegawaWaitMs(0.999, 1, S)).toBeGreaterThan(
-      sakasegawaWaitMs(0.99, 1, S) * 5,
-    );
+  it("gives Wq ≈ 550 ms for one 3-thread Puma instance at ρ = 0.9 (c = 3, S = 200 ms)", () => {
+    expect(sakasegawaWaitMs(0.9, 3, 200)).toBeCloseTo(550, 0);
   });
 
   it("waits less with more servers at the same utilization", () => {
     const one = sakasegawaWaitMs(0.8, 1, S);
     const four = sakasegawaWaitMs(0.8, 4, S);
-    const sixteen = sakasegawaWaitMs(0.8, 16, S);
     expect(four).toBeLessThan(one);
-    expect(sixteen).toBeLessThan(four);
+    expect(sakasegawaWaitMs(0.8, 16, S)).toBeLessThan(four);
+  });
+
+  it("is zero with no load and unbounded at saturation", () => {
+    expect(sakasegawaWaitMs(0, 1, S)).toBe(0);
+    expect(sakasegawaWaitMs(1, 1, S)).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+describe("steady-state queue length", () => {
+  it("obeys Little's law: Lq = λ × Wq", () => {
+    for (const c of [1, 3, 8]) {
+      for (const rho of [0.2, 0.7, 0.95]) {
+        const lambda = (rho * c * 1_000) / S;
+        expect(steadyQueueLength(rho, c)).toBeCloseTo(
+          (lambda * sakasegawaWaitMs(rho, c, S)) / 1_000,
+        );
+      }
+    }
+  });
+
+  it("can be inverted to the utilization that sustains a queue length", () => {
+    for (const c of [1, 3]) {
+      for (const rho of [0.05, 0.5, 0.99]) {
+        expect(
+          utilizationForQueueLength(steadyQueueLength(rho, c), c),
+        ).toBeCloseTo(rho, 9);
+      }
+    }
   });
 });
 
 describe("latency percentiles", () => {
-  it("applies the exponential tail to queueing delay only: pX = S + Wq × ln(1 / (1 − q))", () => {
-    const timeout = 10_000;
-    expect(latencyPercentileMs(S, 100, 0.5, timeout)).toBeCloseTo(
+  it("adds the deterministic FIFO wait to S and applies the exponential tail to the random part only", () => {
+    const T = 10_000;
+    expect(latencyPercentileMs(S, 0, 100, 0.5, T)).toBeCloseTo(
       S + 100 * Math.LN2,
     );
-    expect(latencyPercentileMs(S, 100, 0.99, timeout)).toBeCloseTo(
+    expect(latencyPercentileMs(S, 0, 100, 0.99, T)).toBeCloseTo(
       S + 100 * Math.log(100),
     );
-  });
-
-  it("an idle node reports p50 ≈ p99 ≈ S", () => {
-    const idle = serveQueue(base);
-    expect(idle.p50Ms).toBeCloseTo(S);
-    expect(idle.p99Ms).toBeCloseTo(S);
-    const light = at(0.01);
-    expect(light.p99Ms).toBeGreaterThan(S);
-    expect(light.p99Ms).toBeLessThan(S * 1.1);
+    expect(latencyPercentileMs(S, 300, 100, 0.99, T)).toBeCloseTo(
+      S + 300 + 100 * Math.log(100),
+    );
   });
 
   it("never reports a successful request waiting longer than the timeout", () => {
-    expect(latencyPercentileMs(S, 1e9, 0.99, 500)).toBeCloseTo(S + 500);
+    expect(latencyPercentileMs(S, 0, 1e9, 0.99, 500)).toBeCloseTo(S + 500);
+  });
+
+  it("an idle node reports p50 = p99 = S", () => {
+    const idle = serveQueue(base);
+    expect(idle.p50Ms).toBe(S);
+    expect(idle.p99Ms).toBe(S);
+    expect(settled(0.01).p99Ms).toBeLessThan(S * 1.1);
   });
 });
 
-describe("below saturation", () => {
-  it("latency at 90% utilization is about 9× worse than at 10% (single instance)", () => {
+describe("steady state below saturation", () => {
+  it("latency at 90% utilization is about 9× worse than at 10% (single server)", () => {
     // Sakasegawa with c = 1: W ≈ 10·S at ρ = 0.9 and ≈ 1.11·S at ρ = 0.1.
-    const low = at(0.1);
-    const high = at(0.9);
-    expect(low.responseMs).toBeCloseTo(S / 0.9);
-    expect(high.responseMs).toBeCloseTo(10 * S);
+    const low = settled(0.1, { timeoutMs: 60_000 });
+    const high = settled(0.9, { timeoutMs: 60_000 });
+    expect(low.responseMs).toBeCloseTo(S / 0.9, 1);
+    expect(relativeDiff(high.responseMs, 10 * S)).toBeLessThan(0.01);
     const ratio = high.responseMs / low.responseMs;
     expect(ratio).toBeGreaterThan(8);
     expect(ratio).toBeLessThan(10);
   });
 
   it("latency rises sharply past 90% utilization", () => {
-    const w = (rho: number) => at(rho).responseMs;
-    // From 50% to 90% roughly quintuples W; the last 8 points multiply it again.
+    const w = (rho: number) =>
+      settled(rho, { timeoutMs: 600_000, queueCapacity: 10_000 }).responseMs;
     expect(w(0.98) / w(0.9)).toBeGreaterThan(4);
     expect(w(0.9) - w(0.5)).toBeGreaterThan(w(0.5) - w(0.1));
   });
 
-  it("doubling instances at the same load lowers utilization and latency", () => {
-    const load = 0.8 * base.throughputPerInstance;
-    const one = serveQueue({ ...base, arrivalRate: load, instances: 1 });
-    const two = serveQueue({ ...base, arrivalRate: load, instances: 2 });
+  it("one Puma-like instance (c = 3, S = 200 ms) at ρ = 0.9 waits ≈ 550 ms", () => {
+    const r = settled(0.9, {
+      servers: 3,
+      serviceTimeMs: 200,
+      queueCapacity: 511,
+      timeoutMs: 30_000,
+    });
+    expect(relativeDiff(r.waitMs, 550)).toBeLessThan(0.01);
+  });
+
+  it("doubling servers at the same load lowers utilization and latency", () => {
+    const load = 0.8 * capacityOf(base);
+    const one = simulate({ ...base, arrivalRate: load }, 500).at(-1)!;
+    const two = simulate({ ...base, arrivalRate: load, servers: 2 }, 500).at(
+      -1,
+    )!;
     expect(two.utilization).toBeCloseTo(one.utilization / 2);
     expect(two.responseMs).toBeLessThan(one.responseMs);
     expect(two.p99Ms).toBeLessThan(one.p99Ms);
   });
 
-  it("serves everything, keeps no backlog and reports Little's-law queue depth", () => {
-    const r = at(0.5);
-    expect(r.servedRate).toBeCloseTo(25);
-    expect(r.errorRate).toBeCloseTo(0);
-    expect(r.backlog).toBe(0);
+  it("settles to serving every request with a Little's-law queue and a purely exponential wait", () => {
+    const r = settled(0.5, { timeoutMs: 60_000 });
+    expect(r.servedRate).toBeCloseTo(25, 6);
+    expect(r.errorRate).toBeCloseTo(0, 6);
     // Lq = λ × Wq = 25 req/s × 20 ms = 0.5 requests.
-    expect(r.queueDepth).toBeCloseTo(0.5);
+    expect(r.queueDepth).toBeCloseTo(0.5, 6);
+    expect(r.fifoWaitMs).toBeCloseTo(0, 6);
   });
 
-  it("times out the tail of requests whose wait exceeds the timeout", () => {
+  it("moves toward the steady state over time instead of jumping to it", () => {
+    const ticks = simulate(base, 50, 0.9);
+    const target = steadyQueueLength(0.9, 1);
+    expect(ticks[0]!.queueDepth).toBeLessThan(target / 2);
+    for (let i = 1; i < ticks.length; i++) {
+      expect(ticks[i]!.queueDepth).toBeGreaterThanOrEqual(
+        ticks[i - 1]!.queueDepth - 1e-9,
+      );
+    }
+    expect(ticks.at(-1)!.queueDepth).toBeLessThanOrEqual(target + 1e-9);
+  });
+
+  it("times out the tail of requests whose wait exceeds the timeout, e^(−T/Wq)", () => {
     // ρ = 0.99: Wq = 99 × 20 ms ≈ 2 s, so a 1 s timeout loses e^(−1/1.98) ≈ 60%.
-    const r = at(0.99);
-    const timedOutShare = Math.exp(-base.timeoutMs / r.waitMs);
-    expect(r.timedOutRate).toBeCloseTo(r.arrivalRate * timedOutShare);
-    expect(r.errorRate).toBeCloseTo(r.timedOutRate);
-    expect(r.servedRate + r.errorRate).toBeCloseTo(r.arrivalRate);
-    // With a generous timeout almost nothing times out at the same load.
-    expect(at(0.9, { timeoutMs: 60_000 }).errorRate).toBeLessThan(1e-6);
+    const r = settled(0.99, { queueCapacity: 10_000 });
+    const outflow = r.servedRate + r.timedOutRate;
+    expect(r.timedOutRate / outflow).toBeCloseTo(
+      Math.exp(-base.timeoutMs / r.randomWaitMs),
+      3,
+    );
+    expect(r.droppedRate).toBe(0);
   });
 });
 
-describe("at and above saturation", () => {
-  it("grows the backlog by (λ − capacity) × dt and serves at capacity", () => {
-    const r = serveQueue({ ...base, arrivalRate: 70 }); // capacity 50 req/s
-    expect(r.utilization).toBeCloseTo(1.4);
-    expect(r.servedRate).toBeCloseTo(50);
-    expect(r.backlog).toBeCloseTo(2); // (70 − 50) × 0.1 s
-    expect(r.queueDepth).toBeCloseTo(2);
-    expect(r.errorRate).toBe(0);
-    // Waiting time is backlog / capacity: 2 / 50 req/s = 40 ms.
-    expect(r.waitMs).toBeCloseTo(40);
+describe("one continuous model across ρ = 1", () => {
+  it("metrics at ρ = 0.99 and ρ = 1.01 are close after the same simulated time", () => {
+    const input = { ...base, queueCapacity: 500, timeoutMs: 60_000 };
+    // Over the first 10 s the queues grow almost alike (old model: ~0 vs a
+    // full queue). Their drifts differ by 2% of capacity, so the gap widens
+    // only slowly afterwards.
+    for (const ticks of [1, 10, 50, 100]) {
+      const below = simulate(input, ticks, 0.99).at(-1)!;
+      const above = simulate(input, ticks, 1.01).at(-1)!;
+      expect(relativeDiff(below.queueDepth, above.queueDepth)).toBeLessThan(
+        0.25,
+      );
+      expect(relativeDiff(below.p99Ms, above.p99Ms)).toBeLessThan(0.25);
+    }
+    for (const ticks of [1, 10, 100, 600]) {
+      const below = simulate(input, ticks, 0.99).at(-1)!;
+      const above = simulate(input, ticks, 1.01).at(-1)!;
+      expect(relativeDiff(below.servedRate, above.servedRate)).toBeLessThan(
+        0.02,
+      );
+      expect(Math.abs(below.errorRate - above.errorRate)).toBeLessThan(
+        0.01 * below.arrivalRate,
+      );
+    }
   });
 
-  it("drops what does not fit in a bounded queue", () => {
-    // A long timeout, so the queue bound and not the timeout is what bites.
+  it("the gap closes as both loads approach ρ = 1 (continuity)", () => {
+    const input = { ...base, queueCapacity: 500, timeoutMs: 60_000 };
+    const below = simulate(input, 600, 0.9995).at(-1)!;
+    const above = simulate(input, 600, 1.0005).at(-1)!;
+    expect(relativeDiff(below.queueDepth, above.queueDepth)).toBeLessThan(0.05);
+    expect(relativeDiff(below.p99Ms, above.p99Ms)).toBeLessThan(0.05);
+  });
+
+  it("does not jump just below saturation: ρ = 0.999 starts with a short queue and few errors", () => {
+    const r = simulate(
+      { ...base, servers: 3, serviceTimeMs: 200, queueCapacity: 511 },
+      10,
+      0.999,
+    ).at(-1)!;
+    expect(r.queueDepth).toBeLessThan(50);
+    expect(r.errorRate / r.arrivalRate).toBeLessThan(0.01);
+  });
+
+  it("queue depth never exceeds the queue capacity", () => {
+    for (const rho of [0.5, 0.9, 0.99, 0.999, 1, 1.001, 1.5, 5, 100]) {
+      for (const start of [0, 50, 10_000]) {
+        const ticks = simulate({ ...base, inSystem: start }, 300, rho);
+        for (const t of ticks) {
+          expect(t.queueDepth).toBeLessThanOrEqual(base.queueCapacity);
+        }
+      }
+    }
+  });
+
+  it("conserves requests every tick: at node + arrivals = at node after + served + timed out + dropped", () => {
+    let inSystem = 30;
+    for (const rate of [400, 400, 10, 49, 51, 0]) {
+      const input = { ...base, arrivalRate: rate, inSystem };
+      const r = serveQueue(input);
+      expect(
+        r.inSystem + (r.servedRate + r.timedOutRate + r.droppedRate) * 0.1,
+      ).toBeCloseTo(inSystem + rate * 0.1, 9);
+      inSystem = r.inSystem;
+    }
+  });
+});
+
+describe("overload", () => {
+  it("above 100% utilization, queue depth grows tick over tick until the queue is full", () => {
+    const ticks = simulate(base, 100, 1.4);
+    const depths = ticks.map((t) => t.queueDepth);
+    for (let i = 1; i < depths.length; i++) {
+      if (depths[i - 1]! < base.queueCapacity - 1) {
+        expect(depths[i]!).toBeGreaterThan(depths[i - 1]!);
+      }
+    }
+    expect(depths.at(-1)!).toBeCloseTo(base.queueCapacity, 6);
+  });
+
+  it("when the queue is full, errors appear and the served rate caps at capacity", () => {
+    const ticks = simulate(
+      { ...base, queueCapacity: 50, timeoutMs: 60_000 },
+      200,
+      1.6,
+    );
+    expect(ticks[0]!.errorRate).toBeCloseTo(0, 6);
+    const full = ticks.at(-1)!;
+    const capacity = capacityOf(base);
+    expect(full.droppedRate).toBeGreaterThan(0);
+    expect(full.servedRate).toBeLessThanOrEqual(capacity);
+    // With 50 waiting, the servers are busy ~98% of the time (Lq = ρ²/(1−ρ)).
+    expect(full.servedRate).toBeGreaterThan(0.97 * capacity);
+    expect(full.servedRate + full.errorRate).toBeCloseTo(full.arrivalRate, 6);
+  });
+
+  it("times out nearly everything once the wait is far past the timeout", () => {
+    const r = simulate(
+      { ...base, queueCapacity: 10_000, timeoutMs: 1_000 },
+      600,
+      3,
+    ).at(-1)!;
+    // A queue of thousands at 50 req/s is a wait of over a minute.
+    expect(r.waitMs).toBeGreaterThan(60_000);
+    expect(r.servedRate).toBeLessThan(0.02 * capacityOf(base));
+    expect(r.p99Ms).toBeLessThanOrEqual(S + 1_000);
+  });
+});
+
+describe("draining a backlog", () => {
+  it("serves at about full capacity and reports a near-deterministic FIFO wait", () => {
+    // Dozens of requests queued, load has dropped to 20% of capacity.
+    const drainBase = { ...base, timeoutMs: 60_000 };
+    const backlog = simulate({ ...drainBase, arrivalRate: 75 }, 30).at(-1)!;
+    expect(backlog.queueDepth).toBeGreaterThan(60);
     const r = serveQueue({
-      ...base,
-      arrivalRate: 70,
-      backlog: 99.5,
-      timeoutMs: 10_000,
+      ...drainBase,
+      arrivalRate: 0.2 * capacityOf(base),
+      inSystem: backlog.inSystem,
     });
-    expect(r.backlog).toBe(base.queueCapacity);
-    expect(r.droppedRate).toBeCloseTo((99.5 + 7 - 5 - 100) / 0.1);
-    expect(r.servedRate).toBeCloseTo(50);
+    const capacity = capacityOf(base);
+    expect(r.servedRate).toBeGreaterThan(0.97 * capacity);
+    // p ≈ S + backlog / capacity, plus the steady-state tail at ρ = 0.2.
+    // The mean wait is the queue ahead of you over the rate it drains at.
+    const meanWaitMs = (r.queueDepth / r.servedRate) * 1_000;
+    const tail = sakasegawaWaitMs(0.2, 1, S);
+    expect(r.waitMs).toBeCloseTo(meanWaitMs, 3);
+    expect(r.randomWaitMs).toBeCloseTo(tail, 6);
+    expect(r.fifoWaitMs).toBeCloseTo(meanWaitMs - tail, 3);
+    expect(r.p50Ms).toBeCloseTo(S + r.fifoWaitMs + tail * Math.LN2, 6);
+    expect(r.p99Ms).toBeCloseTo(S + r.fifoWaitMs + tail * Math.log(100), 6);
+    // Nearly deterministic: the spread is the small steady-state tail.
+    expect(r.p99Ms - r.p50Ms).toBeLessThan(0.1 * r.p50Ms);
   });
 
-  it("times out queued requests that could not be served before the timeout", () => {
-    // 50 req/s × 1 s timeout: at most 50 queued requests can still make it.
-    const r = serveQueue({ ...base, arrivalRate: 70, backlog: 60 });
-    expect(r.backlog).toBeCloseTo(50);
-    expect(r.droppedRate).toBe(0);
-    expect(r.timedOutRate).toBeCloseTo((60 + 7 - 5 - 50) / 0.1);
-    expect(r.p99Ms).toBeLessThanOrEqual(S + base.timeoutMs + 1e-9);
-  });
-
-  it("drains a backlog at full capacity once load falls", () => {
-    // 8 queued + 1 arriving, 5 served per 100 ms tick.
-    const r = serveQueue({ ...base, arrivalRate: 10, backlog: 8 });
-    expect(r.servedRate).toBeCloseTo(50);
-    expect(r.backlog).toBeCloseTo(4);
-    const empty = serveQueue({ ...base, arrivalRate: 10, backlog: 4 });
-    expect(empty.backlog).toBeCloseTo(0);
-    expect(empty.servedRate).toBeCloseTo(50);
-    // The drained queue then behaves like any lightly loaded node.
-    const after = serveQueue({ ...base, arrivalRate: 10, backlog: 0 });
-    expect(after.servedRate).toBeCloseTo(10);
-  });
-
-  it("conserves requests: backlog + arrivals = served + dropped + timed out + new backlog", () => {
-    const input = { ...base, arrivalRate: 400, backlog: 80 };
-    const r = serveQueue(input);
-    const dt = input.dtSeconds;
-    expect(
-      (r.servedRate + r.droppedRate + r.timedOutRate) * dt + r.backlog,
-    ).toBeCloseTo(input.backlog + input.arrivalRate * dt);
-  });
-
-  it("with no queue at all, everything above capacity fails at once", () => {
-    const r = serveQueue({ ...base, arrivalRate: 80, queueCapacity: 0 });
-    expect(r.servedRate).toBeCloseTo(50);
-    expect(r.errorRate).toBeCloseTo(30);
-    expect(r.backlog).toBe(0);
+  it("drains to the steady state once load falls", () => {
+    const drainBase = { ...base, timeoutMs: 60_000 };
+    const overloaded = simulate({ ...drainBase, arrivalRate: 75 }, 30).at(-1)!;
+    const ticks = simulate(
+      { ...drainBase, arrivalRate: 10, inSystem: overloaded.inSystem },
+      200,
+    );
+    expect(ticks[0]!.servedRate).toBeGreaterThan(45);
+    const last = ticks.at(-1)!;
+    expect(last.servedRate).toBeCloseTo(10, 6);
+    expect(last.queueDepth).toBeCloseTo(steadyQueueLength(0.2, 1), 6);
   });
 });

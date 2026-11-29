@@ -11,7 +11,7 @@ export function componentSpecFromContent(
     id: defaults.id,
     name: defaults.name,
     serviceTimeMs: defaults.serviceTimeMs.value,
-    throughputPerInstance: defaults.throughputPerInstance.value,
+    concurrencyPerInstance: defaults.concurrencyPerInstance.value,
     costPerInstanceHour: defaults.costPerInstanceHour.value,
     queueCapacity: defaults.queueCapacity.value,
     timeoutMs: defaults.timeoutMs.value,
