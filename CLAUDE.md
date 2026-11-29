@@ -46,6 +46,20 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   only for specific phenomena and must be documented.
 - **Topology** is a directed graph: nodes are component instances, edges
   carry traffic (optionally filtered by request type: read/write/static).
+- **Routing**: each request type a node serves is split across the edges
+  that accept it in proportion to their `weight` (default 1, so an even
+  split). For a load balancer this is weighted round robin as a rate split;
+  in the flow model round robin and random pick give the same mean rates.
+  A type no edge accepts completes at the node.
+- **Unhealthy nodes**: a node is down when flagged `down` or run with 0
+  instances (`setNodeDown(sim, id, down)` changes it during a run, scenario
+  `events` too). A down node serves nothing: requests reaching it fail at
+  once (a sync call to it returns at once, R = 0) and what it held when it
+  went down is lost as errors. A flagged node still bills its instances.
+  A node whose spec has `healthChecks` (the load balancer) routes only to
+  targets that are up, re-splitting the weights over them, and fails the
+  requests of a type with no healthy target left (a 503). Simplification:
+  detection is instant; real health checks take a few intervals.
 - **Each tick**, for every node in topological order:
   - arrival rate λ = sum of inbound rates
   - servers c = instances × concurrencyPerInstance (e.g. Puma threads);
@@ -85,8 +99,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   A sync call holds the caller's thread until the downstream answers, so
   a slow downstream ties up upstream capacity and failures cascade:
   - call shares: of the requests at node i (by type mix), the share calling
-    edge e is f_e = Σ_t mix_t × [e carries t] / k_t, with k_t the edges
-    accepting type t (the same even split routing uses)
+    edge e is f_e = Σ_t mix_t × [e carries t] × w_e / W_t, with W_t the
+    total weight of the edges accepting type t (the same split routing uses)
   - downstream time D_i = min(T_i, Σ_sync e f_e × R_to(e)), capped at the
     caller's timeout because the caller then gives up and frees the thread
   - effective service time S_eff = S + D drives capacity, ρ, Sakasegawa and
@@ -139,7 +153,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - **Queue state**: each node's N (by request type) is carried in
   `Sim.queues` between ticks as plain immutable data, so overload builds up
   over time and drains afterwards.
-- **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
+- **Snapshot** per tick: per-node {down, arrivalRate, servedRate, errorRate,
   downstreamErrorRate, wastedRate, utilization, queueDepth, p50, p99, cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R)}, plus system totals {offered,
   throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
@@ -155,6 +169,12 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   takes the load offered per entry node. Clients (constant or piecewise-
   linear rate, read/write/static mix in percent) produce it via
   clientTraffic(clients, t).
+- **Scenarios** (`packages/content/scenarios/*.json`): nodes name a
+  component from `packages/content`; a node may override its component's
+  numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`)
+  until a real component exists, and every override needs a `source` or
+  `reason`. Edges take `filter`, `mode` and `weight`; `events` mark nodes
+  down or up at a time.
 
 ## Hard rules
 

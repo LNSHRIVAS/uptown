@@ -127,11 +127,39 @@ describe("validateTopology", () => {
     ).not.toThrow();
   });
 
-  it("rejects instance counts that are not positive integers", () => {
-    for (const bad of [0, -1, 1.5, Number.NaN]) {
+  it("rejects instance counts that are not whole numbers ≥ 0", () => {
+    for (const bad of [-1, 1.5, Number.NaN]) {
       const t: Topology = { nodes: [node("a", bad)], edges: [] };
       expect(() => validateTopology(t)).toThrow(/instances/);
     }
+    // 0 instances is allowed: the node is down (nothing runs it).
+    expect(() =>
+      validateTopology({ nodes: [node("a", 0)], edges: [] }),
+    ).not.toThrow();
+  });
+
+  it("rejects a down flag that is not a boolean", () => {
+    const t: Topology = {
+      nodes: [{ ...node("a"), down: "yes" as never }],
+      edges: [],
+    };
+    expect(() => validateTopology(t)).toThrow(/down/);
+  });
+
+  it("rejects edge weights that are not positive and finite", () => {
+    for (const weight of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const t: Topology = {
+        nodes: [node("a"), node("b")],
+        edges: [{ from: "a", to: "b", weight }],
+      };
+      expect(() => validateTopology(t)).toThrow(/weight/);
+    }
+    expect(() =>
+      validateTopology({
+        nodes: [node("a"), node("b")],
+        edges: [{ from: "a", to: "b", weight: 2.5 }],
+      }),
+    ).not.toThrow();
   });
 
   it("rejects specs with bad concurrency, service time, cost, queue capacity or timeout", () => {

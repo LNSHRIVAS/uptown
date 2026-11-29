@@ -65,7 +65,16 @@ runner simulates it headless and prints one row per simulated second.
 ```bash
 pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-ok.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-melts.json
+pnpm --filter @uptown/sim scenario packages/content/scenarios/load-balancer-three-servers.json
+pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json
 ```
+
+| Scenario                      | What it shows                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                       |
+| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                |
+| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back |
+| `database-cascade`            | three app servers saturate because each request waits on a database that itself stays near 72% utilization        |
 
 Scenario paths are relative to the repo root. (The runner resolves the path
 against the directory you invoked pnpm from, so run it from the root.)
@@ -85,13 +94,15 @@ The columns:
 | `util` (node)  | utilization ρ = arrival rate / capacity; can exceed 100%    |
 | `queue` (node) | requests waiting (not in service) at the node               |
 
+A node that is down shows `down` in its columns.
+
 `err%` is `err/s ÷ (ok/s + err/s)`, so it is a share of the requests that
 finishing at that moment (succeeded or failed), not of the offered load. While a
 queue is filling, requests are still waiting and count in neither.
 
 ## Roadmap
 
-- **M1. Headless sim core** _(current, nearly done)_
+- **M1. Headless sim core** _(done)_
   - [x] Fixed timestep (10 ticks per simulated second), deterministic, seeded
         RNG (mulberry32)
   - [x] Topology: directed graph, validation, topological order
@@ -100,15 +111,17 @@ queue is filling, requests are still waiting and count in neither.
   - [x] Goodput collapse when a saturated queue's wait passes the timeout
   - [x] Client traffic as a step() input: constant and piecewise rates,
         read/write/static mix
-  - [x] Routing with request-type filters and even splits
+  - [x] Routing with request-type filters and weighted splits (default even)
   - [x] Snapshots with per-node metrics and system totals (end-to-end
         latency, error share, cost per hour and month)
   - [x] Scenario runner CLI and two example scenarios
   - [x] CI: install, typecheck, lint and tests on every push and PR
-  - [ ] A multi-node example scenario that exercises routing and edge
-        filters end to end (both examples are a single server today)
-- **M2. Full component set in the sim with cited specs:** load balancer, cache,
-  database, CDN, queue. Requirement checks (e.g. transactions).
+  - [x] Synchronous calls: a slow downstream ties up its callers' threads
+  - [x] Load balancer component, unhealthy (down) targets, and multi-node
+        example scenarios: an outage behind a load balancer, and a database
+        cascade
+- **M2. Full component set in the sim with cited specs:** cache, database,
+  CDN, queue (the load balancer landed in M1). Requirement checks (e.g. transactions).
 - **M3. Data center view:** `packages/game` (Vite + React + R3F), sim in a Web
   Worker via Comlink, Zustand, place and wire components, engineer metrics
   panel.

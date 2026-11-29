@@ -14,9 +14,23 @@ export function carries(edge: Edge, type: RequestType): boolean {
   );
 }
 
+/** An edge's routing weight: its own, or 1. */
+export function weightOf(edge: Edge): number {
+  return edge.weight ?? 1;
+}
+
+/** Total weight of the edges that accept a request type (0 if none does). */
+function acceptingWeight(edges: readonly Edge[], type: RequestType): number {
+  return edges.reduce(
+    (sum, e) => (carries(e, type) ? sum + weightOf(e) : sum),
+    0,
+  );
+}
+
 /**
  * Splits one node's served traffic across its outgoing edges. Each request
- * type is split evenly across the edges that accept it (by filter); a type
+ * type is split across the edges that accept it (by filter) in proportion
+ * to their weights (default 1, so an even split); a type
  * no edge accepts has finished its path at this node and counts as completed.
  * Two edges to the same node each add their share.
  */
@@ -38,19 +52,19 @@ export function routeServed(
   for (const type of REQUEST_TYPES) {
     const rate = served[type];
     if (rate === 0) continue;
-    const accepting = edges.filter((e) => carries(e, type));
-    if (accepting.length === 0) {
+    const total = acceptingWeight(edges, type);
+    if (total === 0) {
       completed[type] += rate;
       continue;
     }
-    const share = rate / accepting.length;
-    for (const edge of accepting) {
+    for (const edge of edges) {
+      if (!carries(edge, type)) continue;
       let target = forwarded.get(edge.to);
       if (target === undefined) {
         target = { read: 0, write: 0, static: 0 };
         forwarded.set(edge.to, target);
       }
-      target[type] += share;
+      target[type] += (rate * weightOf(edge)) / total;
     }
   }
   return { forwarded, completed };
@@ -59,8 +73,8 @@ export function routeServed(
 /**
  * The share of a node's requests that call each of its outgoing edges, in
  * the order given, for requests in the proportions of `mix`. Uses the same
- * even split as routeServed: a type accepted by k edges sends 1/k of its
- * requests down each. A type no edge accepts calls nothing, so the shares
+ * weighted split as routeServed: a type sends weight / (total weight of the
+ * edges accepting it) of its requests down each. A type no edge accepts calls nothing, so the shares
  * sum to the fraction of requests that call any edge. All 0 for an empty mix.
  */
 export function callShares(mix: TrafficMix, edges: readonly Edge[]): number[] {
@@ -69,9 +83,10 @@ export function callShares(mix: TrafficMix, edges: readonly Edge[]): number[] {
   if (total <= 0) return shares;
   for (const type of REQUEST_TYPES) {
     if (mix[type] <= 0) continue;
-    const accepting = edges.filter((e) => carries(e, type)).length;
+    const accepting = acceptingWeight(edges, type);
     edges.forEach((edge, i) => {
-      if (carries(edge, type)) shares[i]! += mix[type] / total / accepting;
+      if (carries(edge, type))
+        shares[i]! += ((mix[type] / total) * weightOf(edge)) / accepting;
     });
   }
   return shares;

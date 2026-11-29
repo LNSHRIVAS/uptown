@@ -143,3 +143,50 @@ describe("callShares", () => {
     expect(callShares(traffic, [])).toEqual([]);
   });
 });
+
+describe("routing weights", () => {
+  it("splits each request type by weight across the edges that accept it", () => {
+    const edges: Edge[] = [
+      { from: "lb", to: "a", weight: 1 },
+      { from: "lb", to: "b", weight: 2 },
+      { from: "lb", to: "c", weight: 3 },
+    ];
+    const { forwarded } = routeServed(mix(60, 12), edges);
+    expect(forwarded.get("a")).toEqual(mix(10, 2));
+    expect(forwarded.get("b")).toEqual(mix(20, 4));
+    expect(forwarded.get("c")).toEqual(mix(30, 6));
+  });
+
+  it("defaults to weight 1, so unweighted edges still split evenly", () => {
+    const edges: Edge[] = [
+      { from: "lb", to: "a" },
+      { from: "lb", to: "b", weight: 3 },
+    ];
+    const { forwarded } = routeServed(mix(40), edges);
+    expect(forwarded.get("a")).toEqual(mix(10));
+    expect(forwarded.get("b")).toEqual(mix(30));
+  });
+
+  it("normalizes weights per type over the edges that accept that type", () => {
+    const edges: Edge[] = [
+      { from: "app", to: "db", filter: "write", weight: 5 },
+      { from: "app", to: "r1", weight: 1 },
+      { from: "app", to: "r2", weight: 3 },
+    ];
+    const { forwarded } = routeServed(mix(40, 90), edges);
+    // Reads: r1 and r2 only, 1:3. Writes: all three, 5:1:3.
+    expect(forwarded.get("r1")).toEqual(mix(10, 10));
+    expect(forwarded.get("r2")).toEqual(mix(30, 30));
+    expect(forwarded.get("db")).toEqual(mix(0, 50));
+  });
+
+  it("callShares uses the same weighted split", () => {
+    const edges: Edge[] = [
+      { from: "lb", to: "a", weight: 1 },
+      { from: "lb", to: "b", weight: 3 },
+    ];
+    const shares = callShares(mix(80, 20), edges);
+    expect(shares[0]).toBeCloseTo(0.25, 12);
+    expect(shares[1]).toBeCloseTo(0.75, 12);
+  });
+});

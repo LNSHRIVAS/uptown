@@ -1,9 +1,11 @@
+import cascade from "@uptown/content/scenarios/database-cascade.json";
+import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
 import ok from "@uptown/content/scenarios/single-server-ok.json";
 import { describe, expect, it } from "vitest";
 import { reportHeader, reportRow } from "./report";
 import { parseScenario, runScenario, ScenarioError } from "./scenario";
-import type { Snapshot } from "./types";
+import type { NodeMetrics, Snapshot } from "./types";
 
 function secondsOf(json: unknown): Snapshot[] {
   const seconds: Snapshot[] = [];
@@ -45,6 +47,114 @@ describe("parseScenario", () => {
         edges: [{ from: "app", to: "db", mode: "eventually" }],
       }),
     ).toThrow(/mode "eventually"/);
+  });
+
+  it("reads edge weights, a node's down flag and its component overrides", () => {
+    const scenario = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "lb", component: "load-balancer" },
+        { id: "app", component: "server" },
+        { id: "spare", component: "server", down: true },
+        {
+          id: "db",
+          component: "server",
+          overrides: {
+            serviceTimeMs: { value: 50, reason: "a slower query" },
+            concurrencyPerInstance: { value: 2, source: "2 vCPUs" },
+          },
+        },
+      ],
+      edges: [
+        { from: "lb", to: "app", weight: 3 },
+        { from: "lb", to: "spare" },
+        { from: "app", to: "db" },
+      ],
+      clients: [{ ...ok.clients[0], to: "lb" }],
+    });
+    const [lb, app, spare, db] = scenario.topology.nodes;
+    expect(lb?.spec.healthChecks).toBe(true);
+    expect(spare?.down).toBe(true);
+    expect(app?.down).toBeUndefined();
+    expect(scenario.topology.edges[0]?.weight).toBe(3);
+    expect(scenario.topology.edges[1]?.weight).toBeUndefined();
+    // Overrides replace only the numbers they name.
+    expect(db?.spec.serviceTimeMs).toBe(50);
+    expect(db?.spec.concurrencyPerInstance).toBe(2);
+    expect(db?.spec.timeoutMs).toBe(app?.spec.timeoutMs);
+    expect(app?.spec.serviceTimeMs).toBe(200);
+  });
+
+  it("rejects an override without a source or reason, or of an unknown number", () => {
+    const withOverride = (overrides: object) => () =>
+      parseScenario({
+        ...ok,
+        nodes: [{ id: "app", component: "server", overrides }],
+      });
+    expect(withOverride({ serviceTimeMs: { value: 50 } })).toThrow(
+      /"source" or "reason"/,
+    );
+    expect(withOverride({ serviceTimeMs: { value: 50, reason: " " } })).toThrow(
+      /"source" or "reason"/,
+    );
+    expect(withOverride({ color: { value: 1, reason: "x" } })).toThrow(
+      /color cannot be overridden/,
+    );
+    expect(withOverride({ serviceTimeMs: { value: -5, reason: "x" } })).toThrow(
+      /serviceTimeMs/,
+    );
+  });
+
+  it("reads events in time order and checks the nodes they name", () => {
+    const scenario = parseScenario({
+      ...ok,
+      events: [
+        { atSeconds: 20, node: "app", down: false },
+        { atSeconds: 10, node: "app", down: true, reason: "crash" },
+      ],
+    });
+    expect(scenario.events).toEqual([
+      { atSeconds: 10, node: "app", down: true },
+      { atSeconds: 20, node: "app", down: false },
+    ]);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        events: [{ atSeconds: 1, node: "ghost", down: true }],
+      }),
+    ).toThrow(/unknown node "ghost"/);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        events: [{ atSeconds: 1, node: "app", down: "yes" }],
+      }),
+    ).toThrow(/down must be true or false/);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        events: [{ atSeconds: -1, node: "app", down: true }],
+      }),
+    ).toThrow(/atSeconds/);
+  });
+
+  it("applies events during the run", () => {
+    const seconds: Snapshot[] = [];
+    runScenario(
+      parseScenario({
+        ...ok,
+        durationSeconds: 6,
+        events: [
+          { atSeconds: 2, node: "app", down: true },
+          { atSeconds: 4, node: "app", down: false },
+        ],
+      }),
+      (s) => seconds.push(s),
+    );
+    const served = seconds.map((s) => s.nodes[0]!.servedRate);
+    expect(served[0]).toBeGreaterThan(8);
+    expect(served[2]).toBe(0); // second 3: down
+    expect(seconds[2]!.totals.errorRate).toBeCloseTo(9, 6);
+    expect(served[5]).toBeGreaterThan(8); // back up
   });
 
   it("names the field to fix in a malformed scenario", () => {
@@ -120,6 +230,135 @@ describe("runScenario", () => {
   });
 });
 
+describe("load-balancer-three-servers", () => {
+  const seconds = secondsOf(threeServers);
+  const at = (t: number) => seconds[t - 1]!;
+  const node = (t: number, id: string): NodeMetrics =>
+    at(t).nodes.find((n) => n.nodeId === id)!;
+  const apps = ["app1", "app2", "app3"];
+
+  it("spreads 36 req/s evenly: each server at 80%, the balancer barely busy", () => {
+    const steady = at(35);
+    for (const id of apps) {
+      expect(node(35, id).arrivalRate).toBeCloseTo(12, 3);
+      expect(node(35, id).utilization).toBeCloseTo(0.8, 3);
+    }
+    expect(node(35, "lb").utilization).toBeLessThan(0.1);
+    expect(steady.totals.throughput).toBeCloseTo(36, 3);
+    expect(steady.totals.errorRate).toBeLessThan(1e-6);
+    // S = 200 ms plus the M/M/3 wait at 80% (Wq ≈ 220 ms): p50 ≈ 350 ms.
+    expect(steady.totals.p50Ms).toBeGreaterThan(300);
+    expect(steady.totals.p50Ms).toBeLessThan(400);
+    // 3 × $25 dynos + one $0.0225/h balancer.
+    expect(steady.totals.costPerMonth).toBeCloseTo(
+      3 * 0.034 * 730 + 0.0225 * 730,
+      6,
+    );
+  });
+
+  it("with app3 down the balancer skips it and the other two overload", () => {
+    for (const t of [45, 70, 95]) {
+      expect(node(t, "app3").down).toBe(true);
+      expect(node(t, "app3").arrivalRate).toBe(0);
+      expect(node(t, "app1").utilization).toBeGreaterThan(1);
+      expect(node(t, "app1").utilization).toBeCloseTo(
+        node(t, "app2").utilization,
+        9,
+      );
+    }
+    // Queues and latency keep climbing while it is down.
+    expect(node(95, "app1").queueDepth).toBeGreaterThan(
+      2 * node(60, "app1").queueDepth,
+    );
+    expect(at(95).totals.p50Ms).toBeGreaterThan(10 * at(35).totals.p50Ms);
+    expect(at(95).totals.throughput).toBeLessThan(30.5);
+    // Few requests fail yet: waits are still under the 30 s timeout.
+    expect(at(95).totals.errorFraction).toBeLessThan(0.02);
+  });
+
+  it("the balancer's connections fill up with requests waiting behind it", () => {
+    // 256 slots, each held for the servers' growing response time.
+    expect(node(99, "lb").utilization).toBeGreaterThan(0.9);
+    expect(node(99, "lb").responseMs).toBeGreaterThan(
+      10 * node(35, "lb").responseMs,
+    );
+  });
+
+  it("after app3 comes back, the backlog drains and the system returns to steady state", () => {
+    expect(node(101, "app3").down).toBe(false);
+    expect(node(101, "app3").arrivalRate).toBeGreaterThan(10);
+    // Draining: more completes than arrives.
+    expect(at(110).totals.throughput).toBeGreaterThan(40);
+    const end = at(200);
+    for (const id of apps) {
+      expect(node(200, id).utilization).toBeCloseTo(0.8, 3);
+    }
+    expect(end.totals.throughput).toBeCloseTo(36, 3);
+    expect(end.totals.p50Ms).toBeCloseTo(at(35).totals.p50Ms, 0);
+  });
+});
+
+describe("database-cascade", () => {
+  const seconds = secondsOf(cascade);
+  const at = (t: number) => seconds[t - 1]!;
+  const node = (t: number, id: string, s = seconds): NodeMetrics =>
+    s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+
+  it("is healthy at low traffic", () => {
+    expect(at(20).totals.errorRate).toBeLessThan(1e-6);
+    expect(node(20, "app1").utilization).toBeLessThan(0.6);
+    expect(node(20, "db").utilization).toBeLessThan(0.5);
+  });
+
+  it("the app servers saturate while the database stays well below 100%", () => {
+    const end = at(170);
+    for (const id of ["app1", "app2", "app3"]) {
+      expect(node(170, id).utilization).toBeGreaterThan(0.98);
+      expect(node(170, id).queueDepth).toBeGreaterThan(50);
+    }
+    for (const s of seconds) {
+      const db = s.nodes.find((n) => n.nodeId === "db")!;
+      expect(db.utilization).toBeLessThan(0.8);
+    }
+    // Throughput tops out near 29 req/s, below both the servers' own 45
+    // and the 9 × 1000 / 250 ms = 36 the database's bare 50 ms would allow:
+    // its queueing delay costs the rest.
+    expect(end.totals.offeredRate).toBeCloseTo(39, 6);
+    expect(end.totals.throughput).toBeGreaterThan(27);
+    expect(end.totals.throughput).toBeLessThan(30);
+    expect(end.totals.p50Ms).toBeGreaterThan(10_000);
+  });
+
+  it("each server thread is held for its own 200 ms plus the database's response", () => {
+    const app = node(170, "app1");
+    const db = node(170, "db");
+    expect(db.responseMs).toBeGreaterThan(90); // 50 ms S + queueing
+    expect(app.downstreamMs).toBeCloseTo(db.responseMs, 0);
+    expect(app.effectiveServiceMs).toBeCloseTo(200 + db.responseMs, 0);
+  });
+
+  it("with a fast database the same servers carry all 39 req/s", () => {
+    const fast = secondsOf({
+      ...cascade,
+      nodes: cascade.nodes.map((n) =>
+        n.id === "db"
+          ? {
+              ...n,
+              overrides: {
+                ...n.overrides,
+                serviceTimeMs: { value: 1, reason: "test: a fast database" },
+              },
+            }
+          : n,
+      ),
+    });
+    const end = fast.at(-10)!;
+    expect(end.totals.throughput).toBeCloseTo(39, 1);
+    expect(end.totals.errorRate).toBeLessThan(1e-6);
+    expect(node(170, "app1", fast).utilization).toBeLessThan(0.9);
+  });
+});
+
 describe("report table", () => {
   it("has a header naming each node and one aligned row per snapshot", () => {
     const scenario = parseScenario(ok);
@@ -142,5 +381,18 @@ describe("report table", () => {
       rows.push(reportRow(s)),
     );
     expect(rows[0]).toContain("—");
+  });
+
+  it("shows a down node as down", () => {
+    const rows: string[] = [];
+    runScenario(
+      parseScenario({
+        ...ok,
+        durationSeconds: 1,
+        nodes: [{ id: "app", component: "server", down: true }],
+      }),
+      (s) => rows.push(reportRow(s)),
+    );
+    expect(rows[0]).toMatch(/down\s+—$/);
   });
 });

@@ -1,0 +1,92 @@
+{
+  "name": "Slow database saturates the app servers",
+  "description": "Traffic ramps from 15 to 39 req/s through a load balancer to three app servers, which call one database on every request. Alone the three servers handle 45 req/s, but each request holds a Puma thread while it waits on the database (200 ms of work plus the database's response). As traffic rises the database queues a little and answers in ~105 ms instead of 50, so each thread is busy ~305 ms and the servers top out near 29 req/s. Past about 85 s they saturate, their queues fill and latency climbs to tens of seconds, while the database itself stays near 72% utilization: it never looks like the problem.",
+  "seed": 1,
+  "durationSeconds": 180,
+  "nodes": [
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app1",
+      "component": "server"
+    },
+    {
+      "id": "app2",
+      "component": "server"
+    },
+    {
+      "id": "app3",
+      "component": "server"
+    },
+    {
+      "id": "db",
+      "component": "server",
+      "overrides": {
+        "serviceTimeMs": {
+          "value": 50,
+          "reason": "Stand-in until the database component exists: a 50 ms query, a moderately heavy one (a join or an aggregate rather than a primary-key lookup), chosen so the database adds clearly to the app servers' 200 ms."
+        },
+        "concurrencyPerInstance": {
+          "value": 2,
+          "reason": "Stand-in until the database component exists: a small 2-vCPU database whose CPU-bound queries run one per core, so it serves 2 × 1000 / 50 ms = 40 req/s at most."
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "lb",
+      "to": "app1"
+    },
+    {
+      "from": "lb",
+      "to": "app2"
+    },
+    {
+      "from": "lb",
+      "to": "app3"
+    },
+    {
+      "from": "app1",
+      "to": "db"
+    },
+    {
+      "from": "app2",
+      "to": "db"
+    },
+    {
+      "from": "app3",
+      "to": "db"
+    }
+  ],
+  "clients": [
+    {
+      "id": "town",
+      "to": "lb",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 15
+          },
+          {
+            "atSeconds": 120,
+            "rps": 39
+          },
+          {
+            "atSeconds": 180,
+            "rps": 39
+          }
+        ]
+      },
+      "mix": {
+        "read": 90,
+        "write": 10
+      },
+      "source": "Rate: ramps from a third of the three servers' derived capacity (3 × 15 req/s, components/server.json) to 39 req/s, still below that 45 req/s, so only the time spent waiting on the database can saturate them. Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013); every request calls the database."
+    }
+  ]
+}

@@ -56,14 +56,29 @@ export interface ComponentSpec {
   readonly queueCapacity: number;
   /** A request that would wait longer than this fails as a timeout, in ms. */
   readonly timeoutMs: number;
+  /**
+   * Whether the node health-checks its downstreams (a load balancer does):
+   * it routes only to targets that are up, re-splitting by weight over
+   * them, and fails the requests of a type whose targets are all down.
+   * Without it (the default) a node sends to its targets whatever their
+   * health, and requests sent to a down target fail there.
+   */
+  readonly healthChecks?: boolean;
 }
 
 /** A placed component in the data center: a spec and how many instances run it. */
 export interface NodeInstance {
   readonly id: string;
   readonly spec: ComponentSpec;
-  /** c: number of identical instances. A positive integer. */
+  /** c: number of identical instances. A whole number; 0 means the node is down. */
   readonly instances: number;
+  /**
+   * Marks the node unhealthy (crashed, failing its health checks). A down
+   * node serves nothing: requests that reach it fail at once, and the ones
+   * it held when it went down are lost as errors. Its instances still run,
+   * so they still cost. A node with 0 instances is down too.
+   */
+  readonly down?: boolean;
 }
 
 /**
@@ -76,6 +91,12 @@ export interface Edge {
   readonly filter?: EdgeFilter;
   /** Whether the caller waits for this call. Defaults to "sync". */
   readonly mode?: EdgeMode;
+  /**
+   * Routing weight, a positive number (default 1). Each request type is
+   * split across the edges that accept it in proportion to their weights:
+   * weighted round robin, as a rate split.
+   */
+  readonly weight?: number;
 }
 
 /** Traffic arriving from outside the data center (the town) at a node. */
@@ -144,6 +165,8 @@ export interface Sim {
 /** One node's metrics for one tick. */
 export interface NodeMetrics {
   readonly nodeId: string;
+  /** Whether the node was down this tick (see NodeInstance.down). */
+  readonly down: boolean;
   /** λ: total inbound rate, req/s, abandoned load included. */
   readonly arrivalRate: number;
   /** Rate of live requests completed in time and forwarded downstream, req/s. */
