@@ -1,6 +1,7 @@
 import cascadeCacheDown from "@uptown/content/scenarios/database-cascade-cache-down.json";
 import cascadeCache from "@uptown/content/scenarios/database-cascade-cache.json";
 import cascade from "@uptown/content/scenarios/database-cascade.json";
+import writeHeavy from "@uptown/content/scenarios/database-write-heavy.json";
 import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
 import ok from "@uptown/content/scenarios/single-server-ok.json";
@@ -572,6 +573,71 @@ describe("database-cascade-cache-down", () => {
     for (const s of seconds.slice(162))
       expect(s.totals.errorRate).toBeLessThan(1e-6);
     expect(node(180, "app1").queueDepth).toBeLessThan(10);
+  });
+});
+
+describe("database-write-heavy: payday writes swamp one database", () => {
+  const seconds = secondsOf(writeHeavy);
+  const node = (t: number, id: string, s = seconds): NodeMetrics =>
+    s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+  const S = { read: 10.2, write: 16 }; // components/database.json
+  const mixS = (reads: number, writes: number) =>
+    (reads * S.read + writes * S.write) / (reads + writes);
+
+  it("runs on one database instance", () => {
+    const dbs = parseScenario(writeHeavy).topology.nodes.filter(
+      (n) => n.spec.id === "database",
+    );
+    expect(dbs).toHaveLength(1);
+    expect(dbs[0]!.instances).toBe(1);
+  });
+
+  it("starts healthy, and the database's service time rises as the mix shifts to writes", () => {
+    expect(seconds[9]!.totals.errorRate).toBeLessThan(1e-6);
+    // 500 reads and ~190 writes/s at 10 s; 500 and 1,200 at the peak.
+    expect(node(10, "db").effectiveServiceMs).toBeCloseTo(
+      mixS(500, 100 + (1_100 * 10) / 120),
+      0,
+    );
+    expect(node(170, "db").effectiveServiceMs).toBeCloseTo(mixS(500, 1_200), 1);
+    expect(node(170, "db").effectiveServiceMs).toBeGreaterThan(
+      node(10, "db").effectiveServiceMs + 2,
+    );
+  });
+
+  it("the database saturates and turns requests away; the app servers and balancer do not", () => {
+    const db = node(170, "db");
+    expect(db.utilization).toBeGreaterThan(1.1);
+    expect(db.queueDepth).toBeCloseTo(80, 0); // PgBouncer's waiting clients
+    expect(db.errorRate).toBeGreaterThan(250);
+    // It still commits what its pool can at this mix: 20 × 1000 / 14.3 ms.
+    expect(db.servedRate).toBeLessThan(20_000 / mixS(500, 1_200));
+    expect(db.servedRate).toBeGreaterThan(0.97 * (20_000 / mixS(500, 1_200)));
+    const end = seconds.at(-1)!;
+    expect(db.errorRate).toBeCloseTo(end.totals.errorRate, 6);
+    for (const id of ["app1", "app2"]) {
+      expect(node(170, id).utilization).toBeLessThan(0.95);
+      expect(node(170, id).errorRate).toBeLessThan(1e-6);
+    }
+    expect(node(170, "lb").utilization).toBeLessThan(0.05);
+    // Before the deposits fill the pool, nothing fails.
+    for (const s of seconds.slice(0, 85))
+      expect(s.totals.errorRate).toBeLessThan(1e-6);
+  });
+
+  it("the write path is the bottleneck: the same load as reads alone is fine", () => {
+    const asReads = secondsOf({
+      ...writeHeavy,
+      clients: writeHeavy.clients.map((c) => ({ ...c, mix: { read: 100 } })),
+    });
+    const end = asReads.at(-1)!;
+    expect(end.totals.offeredRate).toBeCloseTo(1_700, 6);
+    expect(end.totals.throughput).toBeCloseTo(1_700, 1);
+    for (const s of asReads) expect(s.totals.errorRate).toBeLessThan(1e-6);
+    expect(node(170, "db", asReads).utilization).toBeCloseTo(
+      (1_700 * S.read) / 20_000,
+      2,
+    );
   });
 });
 

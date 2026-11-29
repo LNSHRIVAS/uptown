@@ -67,18 +67,20 @@ pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-ok.j
 pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-melts.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/load-balancer-three-servers.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json
+pnpm --filter @uptown/sim scenario packages/content/scenarios/database-write-heavy.json
 # several files run one after another, e.g. before and after a cache:
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json packages/content/scenarios/database-cascade-cache.json
 ```
 
-| Scenario                      | What it shows                                                                                                               |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                                 |
-| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                          |
-| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back           |
-| `database-cascade`            | three groups of app servers saturate because each request waits on a PostgreSQL database whose connection pool is ~97% busy |
-| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~21%, nothing fails                 |
-| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns     |
+| Scenario                      | What it shows                                                                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                                                     |
+| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                                              |
+| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back                               |
+| `database-cascade`            | three groups of app servers saturate because each request waits on a PostgreSQL database whose connection pool is ~97% busy                     |
+| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~21%, nothing fails                                     |
+| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns                         |
+| `database-write-heavy`        | payday deposits swamp one database: writes cost 1.6× a read, its pool fills and it turns requests away, though the same load as reads would fit |
 
 Scenario paths are relative to the repo root. (The runner resolves the path
 against the directory you invoked pnpm from, so run it from the root.)
