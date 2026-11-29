@@ -22,6 +22,7 @@ import {
 } from "./types";
 import { createRng } from "./rng";
 import { serveQueue } from "./queue";
+import { routeServed } from "./routing";
 
 /** Builds a simulation at tick 0. Throws TopologyError for an invalid or cyclic topology. */
 export function createSim(topology: Topology, config: SimConfigInput): Sim {
@@ -104,23 +105,17 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     errorRate += result.metrics.errorRate;
     costPerHour += result.metrics.costPerHour;
 
-    // Forward each type's served rate, split evenly across the edges that
-    // accept it. A type with no accepting edge has finished its path here.
-    const edges = outgoing.get(id) ?? [];
-    for (const type of REQUEST_TYPES) {
-      const rate = result.served[type];
-      if (rate === 0) continue;
-      const accepting = edges.filter((e) => carries(e, type));
-      if (accepting.length === 0) {
-        completedRate += rate;
-        continue;
-      }
-      const share = rate / accepting.length;
-      for (const edge of accepting) {
-        const target = arrivals.get(edge.to);
-        if (target !== undefined) target[type] += share;
-      }
+    // Forward served traffic downstream; what no edge accepts is complete.
+    const { forwarded, completed } = routeServed(
+      result.served,
+      outgoing.get(id) ?? [],
+    );
+    for (const [to, rates] of forwarded) {
+      const target = arrivals.get(to);
+      if (target === undefined) continue;
+      for (const type of REQUEST_TYPES) target[type] += rates[type];
     }
+    completedRate += sumMix(completed);
   }
 
   const snapshot: Snapshot = Object.freeze({
@@ -170,12 +165,6 @@ export function run(
 
 function emptyMix(): Record<RequestType, number> {
   return { read: 0, write: 0, static: 0 };
-}
-
-function carries(edge: Edge, type: RequestType): boolean {
-  return (
-    edge.filter === undefined || edge.filter === "all" || edge.filter === type
-  );
 }
 
 /**

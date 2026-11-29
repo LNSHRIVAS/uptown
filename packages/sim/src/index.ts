@@ -25,6 +25,7 @@ export {
   type QueueInput,
   type QueueResult,
 } from "./queue";
+export { carries, routeServed } from "./routing";
 export {
   createRng,
   nextFloat,
