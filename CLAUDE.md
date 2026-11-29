@@ -685,7 +685,7 @@ see latency when nothing succeeds.)
 ## Media
 
 `docs/media/`: the town (calm, in trouble), the data center room, the
-aha moment, and build mode (`build-room.png`, `build-picker.png`,
+aha moment, and build mode (`build-room.jpg`, `build-picker.jpg`,
 `build-bakery.mp4`, building a working bakery from an empty room). There
 is no GPU here, so clips are captured frame by frame on a virtual clock
 (rAF and performance.now stubbed in the page, the sim stepped a tick per
