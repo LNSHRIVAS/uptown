@@ -16,6 +16,7 @@ import {
 } from "../../worker-api";
 import {
   closeBuild,
+  currentDesign,
   edit,
   loadText,
   newRoom,
@@ -29,6 +30,7 @@ import {
 import { priceText, SIZE_LABELS, sizeText } from "./cards";
 import {
   addPiece,
+  buildRoom,
   onFloor,
   removeCable,
   removePiece,
@@ -45,7 +47,7 @@ function tileAt(x: number, y: number): Tile | null {
   const cell = theme.grid.cellSize;
   const tile = { u: p.u / cell, v: p.v / cell };
   const rounded = { u: Math.round(tile.u), v: Math.round(tile.v) };
-  return onFloor(rounded) ? tile : null;
+  return onFloor(rounded, buildRoom(currentDesign())) ? tile : null;
 }
 
 /** The "Build" button in the data center, which opens the drawer. */
@@ -201,18 +203,32 @@ function Card({ card }: { readonly card: CatalogCard }) {
       <p className="best">
         <span>Best for</span> {card.bestFor}
       </p>
-      {card.requirements.length > 0 && (
+      {card.aloneHint !== null ? (
         <ul className="build-reqs">
-          {card.requirements.map((r) => (
-            <li
-              key={r.label}
-              data-met={r.met}
-              title={r.reason ?? `${card.name} supports this`}
-            >
-              {r.met ? "✓" : "✗"} {r.label}
-            </li>
-          ))}
+          <li
+            data-met={false}
+            title={card.requirements
+              .filter((r) => !r.met)
+              .map((r) => r.reason)
+              .join(" ")}
+          >
+            ✗ {card.aloneHint}
+          </li>
         </ul>
+      ) : (
+        card.requirements.length > 0 && (
+          <ul className="build-reqs">
+            {card.requirements.map((r) => (
+              <li
+                key={r.label}
+                data-met={r.met}
+                title={r.reason ?? `${card.name} supports this`}
+              >
+                {r.met ? "✓" : "✗"} {r.label}
+              </li>
+            ))}
+          </ul>
+        )
       )}
       <footer>
         <strong className="price">{priceText(card, size)}</strong>
