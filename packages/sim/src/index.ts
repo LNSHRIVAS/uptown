@@ -32,6 +32,7 @@ export {
   runScenario,
   ScenarioError,
   type Scenario,
+  type ScenarioEvent,
 } from "./scenario";
 export {
   createRng,

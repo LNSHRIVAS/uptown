@@ -47,6 +47,114 @@ describe("parseScenario", () => {
     ).toThrow(/mode "eventually"/);
   });
 
+  it("reads edge weights, a node's down flag and its component overrides", () => {
+    const scenario = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "lb", component: "load-balancer" },
+        { id: "app", component: "server" },
+        { id: "spare", component: "server", down: true },
+        {
+          id: "db",
+          component: "server",
+          overrides: {
+            serviceTimeMs: { value: 50, reason: "a slower query" },
+            concurrencyPerInstance: { value: 2, source: "2 vCPUs" },
+          },
+        },
+      ],
+      edges: [
+        { from: "lb", to: "app", weight: 3 },
+        { from: "lb", to: "spare" },
+        { from: "app", to: "db" },
+      ],
+      clients: [{ ...ok.clients[0], to: "lb" }],
+    });
+    const [lb, app, spare, db] = scenario.topology.nodes;
+    expect(lb?.spec.healthChecks).toBe(true);
+    expect(spare?.down).toBe(true);
+    expect(app?.down).toBeUndefined();
+    expect(scenario.topology.edges[0]?.weight).toBe(3);
+    expect(scenario.topology.edges[1]?.weight).toBeUndefined();
+    // Overrides replace only the numbers they name.
+    expect(db?.spec.serviceTimeMs).toBe(50);
+    expect(db?.spec.concurrencyPerInstance).toBe(2);
+    expect(db?.spec.timeoutMs).toBe(app?.spec.timeoutMs);
+    expect(app?.spec.serviceTimeMs).toBe(200);
+  });
+
+  it("rejects an override without a source or reason, or of an unknown number", () => {
+    const withOverride = (overrides: object) => () =>
+      parseScenario({
+        ...ok,
+        nodes: [{ id: "app", component: "server", overrides }],
+      });
+    expect(withOverride({ serviceTimeMs: { value: 50 } })).toThrow(
+      /"source" or "reason"/,
+    );
+    expect(withOverride({ serviceTimeMs: { value: 50, reason: " " } })).toThrow(
+      /"source" or "reason"/,
+    );
+    expect(withOverride({ color: { value: 1, reason: "x" } })).toThrow(
+      /color cannot be overridden/,
+    );
+    expect(withOverride({ serviceTimeMs: { value: -5, reason: "x" } })).toThrow(
+      /serviceTimeMs/,
+    );
+  });
+
+  it("reads events in time order and checks the nodes they name", () => {
+    const scenario = parseScenario({
+      ...ok,
+      events: [
+        { atSeconds: 20, node: "app", down: false },
+        { atSeconds: 10, node: "app", down: true, reason: "crash" },
+      ],
+    });
+    expect(scenario.events).toEqual([
+      { atSeconds: 10, node: "app", down: true },
+      { atSeconds: 20, node: "app", down: false },
+    ]);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        events: [{ atSeconds: 1, node: "ghost", down: true }],
+      }),
+    ).toThrow(/unknown node "ghost"/);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        events: [{ atSeconds: 1, node: "app", down: "yes" }],
+      }),
+    ).toThrow(/down must be true or false/);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        events: [{ atSeconds: -1, node: "app", down: true }],
+      }),
+    ).toThrow(/atSeconds/);
+  });
+
+  it("applies events during the run", () => {
+    const seconds: Snapshot[] = [];
+    runScenario(
+      parseScenario({
+        ...ok,
+        durationSeconds: 6,
+        events: [
+          { atSeconds: 2, node: "app", down: true },
+          { atSeconds: 4, node: "app", down: false },
+        ],
+      }),
+      (s) => seconds.push(s),
+    );
+    const served = seconds.map((s) => s.nodes[0]!.servedRate);
+    expect(served[0]).toBeGreaterThan(8);
+    expect(served[2]).toBe(0); // second 3: down
+    expect(seconds[2]!.totals.errorRate).toBeCloseTo(9, 6);
+    expect(served[5]).toBeGreaterThan(8); // back up
+  });
+
   it("names the field to fix in a malformed scenario", () => {
     const bad = (patch: object) => () => parseScenario({ ...ok, ...patch });
     expect(bad({ nodes: "app" })).toThrow(/nodes must be a list/);

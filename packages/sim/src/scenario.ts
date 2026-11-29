@@ -4,9 +4,15 @@
 import { componentDefaults, type ComponentDefaults } from "@uptown/content";
 import { clientTraffic, validateClients, type Client } from "./clients";
 import { componentSpecFromContent } from "./content";
-import { createSim, step } from "./engine";
+import { createSim, setNodeDown, step } from "./engine";
 import { validateTopology } from "./topology";
-import type { Edge, NodeInstance, Snapshot, Topology } from "./types";
+import type {
+  ComponentSpec,
+  Edge,
+  NodeInstance,
+  Snapshot,
+  Topology,
+} from "./types";
 
 /** A scenario ready to run. */
 export interface Scenario {
@@ -17,7 +23,26 @@ export interface Scenario {
   readonly durationSeconds: number;
   readonly topology: Topology;
   readonly clients: readonly Client[];
+  /** Changes during the run (outages, recoveries), in time order. */
+  readonly events: readonly ScenarioEvent[];
 }
+
+/** A node going down, or coming back up, at a moment in the run. */
+export interface ScenarioEvent {
+  /** Simulated time it happens, in seconds: from the first tick starting then. */
+  readonly atSeconds: number;
+  readonly node: string;
+  readonly down: boolean;
+}
+
+/** The component numbers a scenario node may override (see parseScenario). */
+const OVERRIDABLE = [
+  "serviceTimeMs",
+  "concurrencyPerInstance",
+  "costPerInstanceHour",
+  "queueCapacity",
+  "timeoutMs",
+] as const satisfies readonly (keyof ComponentSpec)[];
 
 /** Thrown for a scenario file that cannot be run. The message names the field. */
 export class ScenarioError extends Error {
@@ -30,7 +55,12 @@ const components: Readonly<Record<string, ComponentDefaults>> =
 /**
  * Builds a Scenario from parsed JSON. Nodes name a component kind from
  * @uptown/content ("component": "server"), so every number they use is
- * sourced there. Throws ScenarioError (or the topology/client error) with
+ * sourced there. A node may override some of its component's numbers
+ * ("overrides": { "serviceTimeMs": { "value": 50, "reason": "..." } }) until
+ * a real component for it exists; each override must say why, with a
+ * "source" or a "reason". Edges may carry a routing "weight", nodes a
+ * "down" flag, and "events" mark nodes down or up during the run. Throws
+ * ScenarioError (or the topology/client error) with
  * what to fix.
  */
 export function parseScenario(json: unknown): Scenario {
@@ -44,16 +74,25 @@ export function parseScenario(json: unknown): Scenario {
         `nodes[${i}].component "${component}" is not a known component; expected one of ${Object.keys(components).join(", ")}`,
       );
     }
+    const down = n["down"];
     return {
       id: string(n["id"], `nodes[${i}].id`),
-      spec: componentSpecFromContent(defaults),
+      spec: withOverrides(
+        componentSpecFromContent(defaults),
+        n["overrides"],
+        `nodes[${i}].overrides`,
+      ),
       instances: number(n["instances"] ?? 1, `nodes[${i}].instances`),
+      ...(down === undefined
+        ? {}
+        : { down: boolean(down, `nodes[${i}].down`) }),
     };
   });
   const edges = array(root["edges"] ?? [], "edges").map((raw, i): Edge => {
     const e = record(raw, `edges[${i}]`);
     const filter = e["filter"];
     const mode = e["mode"];
+    const weight = e["weight"];
     return {
       from: string(e["from"], `edges[${i}].from`),
       to: string(e["to"], `edges[${i}].to`),
@@ -63,6 +102,9 @@ export function parseScenario(json: unknown): Scenario {
       ...(mode === undefined
         ? {}
         : { mode: string(mode, `edges[${i}].mode`) as Edge["mode"] }),
+      ...(weight === undefined
+        ? {}
+        : { weight: number(weight, `edges[${i}].weight`) }),
     };
   });
   const clients = array(root["clients"], "clients").map((raw, i): Client => {
@@ -77,6 +119,23 @@ export function parseScenario(json: unknown): Scenario {
       mix: record(c["mix"], `clients[${i}].mix`) as Client["mix"],
     };
   });
+
+  const events = array(root["events"] ?? [], "events")
+    .map((raw, i): ScenarioEvent => {
+      const e = record(raw, `events[${i}]`);
+      const atSeconds = number(e["atSeconds"], `events[${i}].atSeconds`);
+      if (!Number.isFinite(atSeconds) || atSeconds < 0) {
+        throw new ScenarioError(
+          `events[${i}].atSeconds must be a time ≥ 0, got ${atSeconds}`,
+        );
+      }
+      return {
+        atSeconds,
+        node: string(e["node"], `events[${i}].node`),
+        down: boolean(e["down"], `events[${i}].down`),
+      };
+    })
+    .sort((a, b) => a.atSeconds - b.atSeconds);
 
   const durationSeconds = number(root["durationSeconds"], "durationSeconds");
   if (!Number.isInteger(durationSeconds) || durationSeconds < 1) {
@@ -95,6 +154,11 @@ export function parseScenario(json: unknown): Scenario {
       );
     }
   }
+  for (const event of events) {
+    if (!ids.has(event.node)) {
+      throw new ScenarioError(`An event names unknown node "${event.node}"`);
+    }
+  }
   return {
     name: string(root["name"] ?? "Untitled scenario", "name"),
     description: string(root["description"] ?? "", "description"),
@@ -102,12 +166,47 @@ export function parseScenario(json: unknown): Scenario {
     durationSeconds,
     topology,
     clients,
+    events,
   };
 }
 
 /**
+ * Applies a node's overrides of its component's numbers. Each is
+ * { "value": number, "source" | "reason": string }, so no number in a
+ * scenario goes unexplained. The resulting spec is checked with the
+ * topology.
+ */
+function withOverrides(
+  spec: ComponentSpec,
+  raw: unknown,
+  path: string,
+): ComponentSpec {
+  if (raw === undefined) return spec;
+  const overrides = record(raw, path);
+  const patch: Partial<Record<(typeof OVERRIDABLE)[number], number>> = {};
+  for (const [key, value] of Object.entries(overrides)) {
+    const field = OVERRIDABLE.find((k) => k === key);
+    if (field === undefined) {
+      throw new ScenarioError(
+        `${path}.${key} cannot be overridden; expected one of ${OVERRIDABLE.join(", ")}`,
+      );
+    }
+    const o = record(value, `${path}.${key}`);
+    const why = o["source"] ?? o["reason"];
+    if (typeof why !== "string" || why.trim() === "") {
+      throw new ScenarioError(
+        `${path}.${key} needs a "source" or "reason" saying where its value comes from`,
+      );
+    }
+    patch[field] = number(o["value"], `${path}.${key}.value`);
+  }
+  return Object.freeze({ ...spec, ...patch });
+}
+
+/**
  * Runs a scenario and calls `onSecond` with the snapshot at the end of every
- * simulated second. Clients are evaluated at the start of each tick.
+ * simulated second. Clients are evaluated, and events applied, at the start
+ * of each tick.
  */
 export function runScenario(
   scenario: Scenario,
@@ -116,11 +215,15 @@ export function runScenario(
   let sim = createSim(scenario.topology, { seed: scenario.seed });
   const { ticksPerSecond } = sim.config;
   const ticks = scenario.durationSeconds * ticksPerSecond;
+  let next = 0; // index of the next event to apply
   for (let i = 0; i < ticks; i++) {
-    const result = step(
-      sim,
-      clientTraffic(scenario.clients, sim.tick / ticksPerSecond),
-    );
+    const t = sim.tick / ticksPerSecond;
+    for (; next < scenario.events.length; next++) {
+      const event = scenario.events[next]!;
+      if (event.atSeconds > t) break;
+      sim = setNodeDown(sim, event.node, event.down);
+    }
+    const result = step(sim, clientTraffic(scenario.clients, t));
     sim = result.sim;
     if (result.snapshot.tick % ticksPerSecond === 0) onSecond(result.snapshot);
   }
@@ -141,6 +244,13 @@ function array(value: unknown, path: string): unknown[] {
 function string(value: unknown, path: string): string {
   if (typeof value !== "string") {
     throw new ScenarioError(`${path} must be a string`);
+  }
+  return value;
+}
+
+function boolean(value: unknown, path: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new ScenarioError(`${path} must be true or false`);
   }
   return value;
 }
