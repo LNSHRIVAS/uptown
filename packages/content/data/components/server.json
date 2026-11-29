@@ -1,0 +1,24 @@
+{
+  "id": "server",
+  "name": "App server",
+  "serviceTimeMs": {
+    "value": 200,
+    "source": "Heroku blog, \"Pumas, Routers & Keepalives—Oh my!\": benchmark of a \"Rails endpoint that should only take about 200 milliseconds to respond\" (P50 215 ms on a healthy router). https://www.heroku.com/blog/pumas-routers-keepalives-ohmy/"
+  },
+  "concurrencyPerInstance": {
+    "value": 3,
+    "source": "Puma's default of 3 threads per process (Rails guide, Tuning Performance for Deployment: \"In the default generated configuration, it is set to 3\"). Each thread is one M/M/c server; throughput is derived as 3 × 1000 / 200 ms = 15 req/s. https://guides.rubyonrails.org/tuning_performance_for_deployment.html"
+  },
+  "costPerInstanceHour": {
+    "value": 0.034,
+    "source": "Heroku Standard-1X dyno, $25/month ÷ 730 h ≈ $0.034/h. https://www.heroku.com/pricing"
+  },
+  "queueCapacity": {
+    "value": 511,
+    "source": "nginx default listen() backlog on Linux, 511 connections (nginx change \"set default listen() backlog to 511 on all platforms except FreeBSD\"; nginx docs, ngx_http_core_module listen backlog). https://nginx.org/en/docs/http/ngx_http_core_module.html#listen"
+  },
+  "timeoutMs": {
+    "value": 30000,
+    "source": "Heroku router request timeout: 30 s before an H12 Request Timeout error. https://devcenter.heroku.com/articles/request-timeout"
+  }
+}

@@ -33,21 +33,31 @@ export function validateTopology(topology: Topology): void {
     }
     const { spec } = node;
     if (
-      !Number.isFinite(spec.throughputPerInstance) ||
-      spec.throughputPerInstance <= 0
+      !Number.isInteger(spec.concurrencyPerInstance) ||
+      spec.concurrencyPerInstance < 1
     ) {
       throw new TopologyError(
-        `Spec "${spec.id}" (node "${node.id}") must have a positive, finite throughputPerInstance, got ${spec.throughputPerInstance}`,
+        `Spec "${spec.id}" (node "${node.id}") must have a positive whole-number concurrencyPerInstance, got ${spec.concurrencyPerInstance}`,
       );
     }
-    if (!isNonNegativeFinite(spec.serviceTimeMs)) {
+    if (!Number.isFinite(spec.serviceTimeMs) || spec.serviceTimeMs <= 0) {
       throw new TopologyError(
-        `Spec "${spec.id}" (node "${node.id}") must have a non-negative serviceTimeMs, got ${spec.serviceTimeMs}`,
+        `Spec "${spec.id}" (node "${node.id}") must have a positive, finite serviceTimeMs, got ${spec.serviceTimeMs}`,
       );
     }
     if (!isNonNegativeFinite(spec.costPerInstanceHour)) {
       throw new TopologyError(
         `Spec "${spec.id}" (node "${node.id}") must have a non-negative costPerInstanceHour, got ${spec.costPerInstanceHour}`,
+      );
+    }
+    if (!Number.isInteger(spec.queueCapacity) || spec.queueCapacity < 1) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") must have a whole-number queueCapacity ≥ 1, got ${spec.queueCapacity}`,
+      );
+    }
+    if (!Number.isFinite(spec.timeoutMs) || spec.timeoutMs <= 0) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") must have a positive, finite timeoutMs, got ${spec.timeoutMs}`,
       );
     }
   }

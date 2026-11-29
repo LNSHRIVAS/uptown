@@ -1,3 +1,4 @@
+import serverJson from "../data/components/server.json";
 import simJson from "../data/sim.json";
 
 /**
@@ -23,3 +24,31 @@ export interface SimDefaults {
 }
 
 export const simDefaults: SimDefaults = simJson;
+
+/**
+ * Default numbers for one kind of component. The sim turns this into a
+ * ComponentSpec by taking each value; the sources stay here for the player
+ * (and reviewers) to check.
+ */
+export interface ComponentDefaults {
+  readonly id: string;
+  readonly name: string;
+  /** S: mean time one server (thread) takes per request, in ms. */
+  readonly serviceTimeMs: Sourced<number>;
+  /**
+   * Requests one instance works on in parallel (threads). Throughput is not
+   * stored: the sim derives it as concurrency × 1000 / S.
+   */
+  readonly concurrencyPerInstance: Sourced<number>;
+  /** Cost of running one instance for an hour, in US dollars. */
+  readonly costPerInstanceHour: Sourced<number>;
+  /** Requests that can wait in the queue before new ones are dropped. */
+  readonly queueCapacity: Sourced<number>;
+  /** How long a request may wait before it fails as a timeout, in ms. */
+  readonly timeoutMs: Sourced<number>;
+}
+
+/** Defaults for every component kind, keyed by component id. */
+export const componentDefaults: { readonly server: ComponentDefaults } = {
+  server: serverJson,
+};

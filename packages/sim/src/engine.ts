@@ -19,11 +19,7 @@ import {
   type TrafficMix,
 } from "./types";
 import { createRng } from "./rng";
-
-// Response time is treated as exponential with mean W (CLAUDE.md), so the
-// q-th percentile is W × ln(1 / (1 − q)).
-const P50_FACTOR = Math.log(2);
-const P99_FACTOR = Math.log(100);
+import { serveQueue } from "./queue";
 
 /** Builds a simulation at tick 0. Throws TopologyError for an invalid or cyclic topology. */
 export function createSim(topology: Topology, config: SimConfigInput): Sim {
@@ -46,6 +42,11 @@ export function createSim(topology: Topology, config: SimConfigInput): Sim {
     order: Object.freeze(topologicalOrder(topology)),
     tick: 0,
     rng: createRng(fullConfig.seed),
+    queues: Object.freeze(
+      Object.fromEntries(
+        topology.nodes.map((n) => [n.id, Object.freeze(emptyMix())]),
+      ),
+    ),
   });
 }
 
@@ -73,6 +74,8 @@ export function step(sim: Sim): StepResult {
     }
   }
 
+  const dtSeconds = 1 / config.ticksPerSecond;
+  const queues: Record<string, TrafficMix> = {};
   const nodeMetrics: NodeMetrics[] = [];
   let completedRate = 0;
   let errorRate = 0;
@@ -83,7 +86,13 @@ export function step(sim: Sim): StepResult {
     const arrival = arrivals.get(id);
     if (node === undefined || arrival === undefined) continue; // order comes from topology
 
-    const result = serveNode(node, arrival);
+    const result = serveNode(
+      node,
+      arrival,
+      sim.queues[id] ?? emptyMix(),
+      dtSeconds,
+    );
+    queues[id] = result.atNode;
     nodeMetrics.push(result.metrics);
     errorRate += result.metrics.errorRate;
     costPerHour += result.metrics.costPerHour;
@@ -120,7 +129,11 @@ export function step(sim: Sim): StepResult {
   });
   // The RNG state is carried along unchanged: nothing in the model draws
   // random numbers yet.
-  const next: Sim = Object.freeze({ ...sim, tick });
+  const next: Sim = Object.freeze({
+    ...sim,
+    tick,
+    queues: Object.freeze(queues),
+  });
   return Object.freeze({ sim: next, snapshot });
 }
 
@@ -150,40 +163,54 @@ function carries(edge: Edge, type: RequestType): boolean {
 }
 
 /**
- * One node for one tick, without queueing: a node serves up to its capacity
- * c × μ and fails the excess immediately, and response time is the bare
- * service time S. Queueing delay (M/M/c) and overload backlog come next and
- * will replace this function's internals, not its contract.
+ * One node for one tick: runs the queueing model on the node's total load,
+ * then splits served and still-present requests across request types in
+ * proportion to each type's share of what was at the node (present + arrived).
  */
 function serveNode(
   node: NodeInstance,
   arrival: TrafficMix,
-): { metrics: NodeMetrics; served: TrafficMix } {
+  queued: TrafficMix,
+  dtSeconds: number,
+): { metrics: NodeMetrics; served: TrafficMix; atNode: TrafficMix } {
   const { spec, instances } = node;
-  const arrivalRate = REQUEST_TYPES.reduce((sum, t) => sum + arrival[t], 0);
-  const capacity = instances * spec.throughputPerInstance;
-  const servedRate = Math.min(arrivalRate, capacity);
-  // Every type is served in proportion to its share of the arrivals.
-  const servedFraction = arrivalRate === 0 ? 0 : servedRate / arrivalRate;
-  const served: TrafficMix = {
-    read: arrival.read * servedFraction,
-    write: arrival.write * servedFraction,
-    static: arrival.static * servedFraction,
-  };
-  const responseMs = spec.serviceTimeMs;
+  const arrivalRate = sumMix(arrival);
+  const q = serveQueue({
+    arrivalRate,
+    servers: instances * spec.concurrencyPerInstance,
+    serviceTimeMs: spec.serviceTimeMs,
+    queueCapacity: spec.queueCapacity,
+    timeoutMs: spec.timeoutMs,
+    dtSeconds,
+    inSystem: sumMix(queued),
+  });
+
+  const waiting = mapMix((t) => queued[t] + arrival[t] * dtSeconds);
+  const totalWaiting = sumMix(waiting);
+  const share = (t: RequestType) =>
+    totalWaiting === 0 ? 0 : waiting[t] / totalWaiting;
 
   return {
-    served,
+    served: mapMix((t) => q.servedRate * share(t)),
+    atNode: Object.freeze(mapMix((t) => q.inSystem * share(t))),
     metrics: Object.freeze({
       nodeId: node.id,
       arrivalRate,
-      servedRate,
-      errorRate: arrivalRate - servedRate,
-      utilization: arrivalRate / capacity,
-      queueDepth: 0,
-      p50Ms: responseMs * P50_FACTOR,
-      p99Ms: responseMs * P99_FACTOR,
+      servedRate: q.servedRate,
+      errorRate: q.errorRate,
+      utilization: q.utilization,
+      queueDepth: q.queueDepth,
+      p50Ms: q.p50Ms,
+      p99Ms: q.p99Ms,
       costPerHour: instances * spec.costPerInstanceHour,
     }),
   };
+}
+
+function sumMix(mix: TrafficMix): number {
+  return REQUEST_TYPES.reduce((sum, t) => sum + mix[t], 0);
+}
+
+function mapMix(f: (type: RequestType) => number): Record<RequestType, number> {
+  return { read: f("read"), write: f("write"), static: f("static") };
 }

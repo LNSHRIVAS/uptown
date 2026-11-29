@@ -7,6 +7,7 @@ import type {
   Edge,
   NodeInstance,
   NodeMetrics,
+  Sim,
   Snapshot,
   Topology,
 } from "./types";
@@ -15,17 +16,24 @@ import type {
 const web: ComponentSpec = {
   id: "web",
   name: "Web server",
-  throughputPerInstance: 100,
+  concurrencyPerInstance: 2, // 2 × 1000 / 20 ms = 100 req/s per instance
   serviceTimeMs: 20,
   costPerInstanceHour: 0.5,
+  queueCapacity: 50,
+  timeoutMs: 1_000,
 };
 const lb: ComponentSpec = {
   id: "lb",
   name: "Load balancer",
-  throughputPerInstance: 10_000,
+  concurrencyPerInstance: 10, // 10 × 1000 / 1 ms = 10,000 req/s per instance
   serviceTimeMs: 1,
   costPerInstanceHour: 0.25,
+  queueCapacity: 1_000,
+  timeoutMs: 1_000,
 };
+
+// The same server with a timeout long enough that a full queue never trips it.
+const patientWeb: ComponentSpec = { ...web, id: "patient", timeoutMs: 60_000 };
 
 function node(
   id: string,
@@ -39,6 +47,11 @@ function metrics(snapshot: Snapshot, id: string): NodeMetrics {
   const m = snapshot.nodes.find((n) => n.nodeId === id);
   if (m === undefined) throw new Error(`no metrics for ${id}`);
   return m;
+}
+
+/** The last snapshot after running long enough for every queue to settle. */
+function settled(t: Topology, ticks = 200): Snapshot {
+  return run(createSim(t, { seed: 1 }), ticks).snapshots.at(-1)!;
 }
 
 const chain: Topology = {
@@ -138,16 +151,23 @@ describe("step", () => {
 
 describe("traffic flow", () => {
   it("forwards served traffic downstream and reports utilization against capacity", () => {
-    const { snapshot } = step(createSim(chain, { seed: 1 }));
+    const snapshot = settled(chain);
     const app = metrics(snapshot, "app");
     expect(metrics(snapshot, "lb").arrivalRate).toBe(50);
-    expect(app.arrivalRate).toBe(50);
-    expect(app.servedRate).toBe(50);
-    expect(app.errorRate).toBe(0);
+    expect(app.arrivalRate).toBeCloseTo(50, 6);
+    expect(app.servedRate).toBeCloseTo(50, 6);
+    expect(app.errorRate).toBeCloseTo(0, 6);
     // 2 instances × 100 req/s = 200 req/s capacity.
     expect(app.utilization).toBeCloseTo(0.25);
     expect(snapshot.totals.offeredRate).toBe(50);
-    expect(snapshot.totals.completedRate).toBe(50);
+    expect(snapshot.totals.completedRate).toBeCloseTo(50, 6);
+  });
+
+  it("warms up: requests in service take about S to come out, so the first tick serves less", () => {
+    const first = metrics(step(createSim(chain, { seed: 1 })).snapshot, "app");
+    expect(first.servedRate).toBeGreaterThan(0);
+    expect(first.servedRate).toBeLessThan(50);
+    expect(first.errorRate).toBe(0);
   });
 
   it("routes by request type: filtered edges only carry their type", () => {
@@ -166,12 +186,12 @@ describe("traffic flow", () => {
       ],
       ingress: [{ to: "lb", rates: { read: 30, write: 10, static: 60 } }],
     };
-    const { snapshot } = step(createSim(t, { seed: 1 }));
-    expect(metrics(snapshot, "cdn").arrivalRate).toBe(60);
-    expect(metrics(snapshot, "app").arrivalRate).toBe(40);
-    expect(metrics(snapshot, "db").arrivalRate).toBe(10);
+    const snapshot = settled(t);
+    expect(metrics(snapshot, "cdn").arrivalRate).toBeCloseTo(60, 6);
+    expect(metrics(snapshot, "app").arrivalRate).toBeCloseTo(40, 6);
+    expect(metrics(snapshot, "db").arrivalRate).toBeCloseTo(10, 6);
     // Reads end at app, statics at cdn, writes at db: all 100 complete.
-    expect(snapshot.totals.completedRate).toBe(100);
+    expect(snapshot.totals.completedRate).toBeCloseTo(100, 6);
   });
 
   it("splits a request type evenly across the edges that accept it", () => {
@@ -183,9 +203,9 @@ describe("traffic flow", () => {
       ],
       ingress: [{ to: "lb", rates: { read: 80 } }],
     };
-    const { snapshot } = step(createSim(t, { seed: 1 }));
-    expect(metrics(snapshot, "a").arrivalRate).toBe(40);
-    expect(metrics(snapshot, "b").arrivalRate).toBe(40);
+    const snapshot = settled(t);
+    expect(metrics(snapshot, "a").arrivalRate).toBeCloseTo(40, 6);
+    expect(metrics(snapshot, "b").arrivalRate).toBeCloseTo(40, 6);
   });
 
   it("sums traffic from several upstreams and several ingress points", () => {
@@ -202,32 +222,39 @@ describe("traffic flow", () => {
         { to: "db", rates: { read: 5 } },
       ],
     };
-    const { snapshot } = step(createSim(t, { seed: 1 }));
-    expect(metrics(snapshot, "db").arrivalRate).toBe(55);
+    const snapshot = settled(t);
+    expect(metrics(snapshot, "db").arrivalRate).toBeCloseTo(55, 6);
     expect(snapshot.totals.offeredRate).toBe(55);
   });
 
-  it("caps an overloaded node at its capacity and counts the excess as errors", () => {
+  it("once an overloaded node's queue is full, it serves at about capacity and fails the excess", () => {
     const t: Topology = {
-      nodes: [node("lb", lb), node("app"), node("db", lb)],
+      nodes: [node("lb", lb), node("app", patientWeb), node("db", lb)],
       edges: [
         { from: "lb", to: "app" },
         { from: "app", to: "db" },
       ],
       ingress: [{ to: "lb", rates: { read: 250 } }],
     };
-    const { snapshot } = step(createSim(t, { seed: 1 }));
-    const app = metrics(snapshot, "app");
+    // 150 req/s of excess fills app's 50-request queue in a few ticks.
+    const { snapshots } = run(createSim(t, { seed: 1 }), 30);
+    const first = metrics(snapshots[0]!, "app");
+    expect(first.errorRate).toBeLessThan(1e-6);
+    expect(first.queueDepth).toBeLessThan(web.queueCapacity);
+
+    const last = snapshots.at(-1)!;
+    const app = metrics(last, "app");
     expect(app.utilization).toBeCloseTo(2.5);
-    expect(app.servedRate).toBe(100);
-    expect(app.errorRate).toBe(150);
+    expect(app.queueDepth).toBeCloseTo(web.queueCapacity, 6);
+    expect(app.servedRate).toBeGreaterThan(97);
+    expect(app.servedRate).toBeLessThanOrEqual(100);
+    expect(app.errorRate).toBeCloseTo(250 - app.servedRate, 6);
     // Only what app served reaches the database.
-    expect(metrics(snapshot, "db").arrivalRate).toBe(100);
-    expect(snapshot.totals.completedRate).toBe(100);
-    expect(snapshot.totals.errorRate).toBe(150);
+    expect(metrics(last, "db").arrivalRate).toBeCloseTo(app.servedRate, 6);
+    expect(last.totals.completedRate).toBeCloseTo(app.servedRate, 6);
   });
 
-  it("conserves requests: offered = completed + errors", () => {
+  it("conserves requests once queues are full: offered = completed + errors", () => {
     const t: Topology = {
       nodes: [node("lb", lb), node("a"), node("b", web, 3), node("db")],
       edges: [
@@ -238,7 +265,8 @@ describe("traffic flow", () => {
       ],
       ingress: [{ to: "lb", rates: { read: 300, write: 120, static: 7 } }],
     };
-    const { totals } = step(createSim(t, { seed: 1 })).snapshot;
+    const { snapshots } = run(createSim(t, { seed: 1 }), 50);
+    const { totals } = snapshots.at(-1)!;
     expect(totals.completedRate + totals.errorRate).toBeCloseTo(
       totals.offeredRate,
     );
@@ -259,22 +287,139 @@ describe("traffic flow", () => {
 });
 
 describe("latency and cost", () => {
-  it("a lightly loaded node responds in about its service time, with p99 ≈ W × ln(100)", () => {
+  it("an idle or lightly loaded node responds in about its service time, tail included", () => {
     const t: Topology = {
       nodes: [node("app", web, 4)],
       edges: [],
       ingress: [{ to: "app", rates: { read: 10 } }],
     };
-    const app = metrics(step(createSim(t, { seed: 1 })).snapshot, "app");
-    // Exponential response time with mean W = S at low load (CLAUDE.md).
-    expect(app.p50Ms).toBeCloseTo(web.serviceTimeMs * Math.LN2, 0);
-    expect(app.p99Ms).toBeCloseTo(web.serviceTimeMs * Math.log(100), 0);
-    expect(app.queueDepth).toBe(0);
+    const app = metrics(settled(t), "app");
+    // The exponential tail applies to queueing delay only (CLAUDE.md), so
+    // with almost no queueing p50 ≈ p99 ≈ S.
+    expect(app.p50Ms).toBeCloseTo(web.serviceTimeMs, 1);
+    expect(app.p99Ms).toBeCloseTo(web.serviceTimeMs, 1);
+    expect(app.queueDepth).toBeCloseTo(0, 3);
+
+    const idle = metrics(
+      step(createSim({ ...t, ingress: [] }, { seed: 1 })).snapshot,
+      "app",
+    );
+    expect(idle.p99Ms).toBe(web.serviceTimeMs);
   });
 
   it("totals the running cost of every instance", () => {
     const { snapshot } = step(createSim(chain, { seed: 1 }));
     expect(metrics(snapshot, "app").costPerHour).toBeCloseTo(1);
     expect(snapshot.totals.costPerHour).toBeCloseTo(1.25);
+  });
+});
+
+describe("queueing over time", () => {
+  const single = (rate: number, instances = 1): Topology => ({
+    nodes: [node("app", web, instances)],
+    edges: [],
+    ingress: [{ to: "app", rates: { read: rate } }],
+  });
+
+  it("uses c = instances × concurrencyPerInstance servers", () => {
+    // One web instance = 2 servers at S = 20 ms: Sakasegawa at ρ = 0.8, c = 2.
+    const app = metrics(settled(single(80), 1_000), "app");
+    const c = 2;
+    const wqMs = (20 * 0.8 ** (Math.sqrt(2 * (c + 1)) - 1)) / (c * (1 - 0.8));
+    expect(app.p50Ms).toBeCloseTo(20 + wqMs * Math.LN2, 0);
+  });
+
+  it("doubling instances at the same load lowers utilization and latency", () => {
+    const one = metrics(settled(single(80, 1)), "app");
+    const two = metrics(settled(single(80, 2)), "app");
+    expect(one.utilization).toBeCloseTo(0.8);
+    expect(two.utilization).toBeCloseTo(0.4);
+    expect(two.p50Ms).toBeLessThan(one.p50Ms);
+    expect(two.p99Ms).toBeLessThan(one.p99Ms);
+  });
+
+  it("above 100% utilization, queue depth grows tick over tick", () => {
+    const { snapshots } = run(createSim(single(120), { seed: 1 }), 100);
+    const depths = snapshots.map((s) => metrics(s, "app").queueDepth);
+    for (let i = 1; i < depths.length; i++) {
+      if (depths[i - 1]! < web.queueCapacity - 1) {
+        expect(depths[i]!).toBeGreaterThan(depths[i - 1]!);
+      }
+    }
+    expect(depths.at(-1)!).toBeCloseTo(web.queueCapacity, 6);
+    // Waiting grows with the queue, so latency climbs too.
+    const p50s = snapshots.map((s) => metrics(s, "app").p50Ms);
+    expect(p50s.at(-1)!).toBeGreaterThan(p50s[0]!);
+  });
+
+  it("carries the queue in the sim between ticks as plain immutable data", () => {
+    const { sim } = run(createSim(single(120), { seed: 1 }), 5);
+    expect(sim.queues["app"]?.read).toBeGreaterThan(0);
+    expect(Object.isFrozen(sim.queues)).toBe(true);
+    expect(Object.isFrozen(sim.queues["app"])).toBe(true);
+    expect(JSON.parse(JSON.stringify(sim.queues))).toEqual(sim.queues);
+  });
+
+  it("when the queue is full, errors appear and served rate caps at capacity", () => {
+    const t: Topology = {
+      ...single(160),
+      nodes: [node("app", patientWeb)],
+    };
+    const { snapshots } = run(createSim(t, { seed: 1 }), 100);
+    expect(metrics(snapshots[0]!, "app").errorRate).toBeLessThan(1e-6);
+    const full = metrics(snapshots.at(-1)!, "app");
+    expect(full.queueDepth).toBeCloseTo(web.queueCapacity, 6);
+    expect(full.servedRate).toBeLessThanOrEqual(100);
+    expect(full.servedRate).toBeGreaterThan(97);
+    expect(full.errorRate).toBeCloseTo(160 - full.servedRate, 6);
+  });
+
+  it("a full queue that holds more work than the timeout allows also times requests out", () => {
+    // 50 queued at 100 req/s is a 0.5 s wait against a 1 s timeout.
+    const full = metrics(
+      run(createSim(single(160), { seed: 1 }), 100).snapshots.at(-1)!,
+      "app",
+    );
+    const patient = metrics(
+      run(
+        createSim(
+          { ...single(160), nodes: [node("app", patientWeb)] },
+          {
+            seed: 1,
+          },
+        ),
+        100,
+      ).snapshots.at(-1)!,
+      "app",
+    );
+    expect(full.servedRate).toBeLessThan(patient.servedRate - 5);
+    expect(full.errorRate).toBeGreaterThan(patient.errorRate + 5);
+  });
+
+  it("drains the queue after a spike, then returns to normal latency", () => {
+    const overloaded = run(createSim(single(150), { seed: 1 }), 30).sim;
+    const calm: Sim = { ...overloaded, topology: single(50) };
+    const { snapshots } = run(calm, 200);
+    const first = metrics(snapshots[0]!, "app");
+    expect(first.servedRate).toBeGreaterThan(95);
+    const last = metrics(snapshots.at(-1)!, "app");
+    expect(last.servedRate).toBeCloseTo(50, 6);
+    expect(last.p50Ms).toBeLessThan(first.p50Ms);
+  });
+
+  it("identical seed and inputs produce identical snapshots, overload included", () => {
+    const t: Topology = {
+      nodes: [node("lb", lb), node("app", web, 2), node("db")],
+      edges: [
+        { from: "lb", to: "app" },
+        { from: "app", to: "db", filter: "write" },
+      ],
+      ingress: [{ to: "lb", rates: { read: 150, write: 120 } }],
+    };
+    const a = run(createSim(t, { seed: 7 }), 200);
+    const b = run(createSim(t, { seed: 7 }), 200);
+    expect(a.snapshots).toEqual(b.snapshots);
+    expect(a.sim).toEqual(b.sim);
+    expect(a.snapshots.at(-1)!.totals.errorRate).toBeGreaterThan(0);
   });
 });
