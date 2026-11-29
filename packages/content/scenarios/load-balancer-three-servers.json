@@ -1,0 +1,67 @@
+{
+  "name": "Load balancer, three servers, one goes down",
+  "description": "The town sends a steady 36 req/s through a load balancer to three app servers (15 req/s each), spread evenly: each runs at 80% with p50 ≈ 350 ms. At 40 s app3 goes down. The balancer stops sending to it, so the other two get more than they can serve: their queues grow and p50 climbs past 4 s. The balancer holds a connection open for every request waiting behind it, so by 100 s it has used nearly all 256 of them, and a longer outage would overload it too. At 100 s app3 comes back and the backlog drains within about a minute.",
+  "seed": 1,
+  "durationSeconds": 200,
+  "nodes": [
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app1",
+      "component": "server"
+    },
+    {
+      "id": "app2",
+      "component": "server"
+    },
+    {
+      "id": "app3",
+      "component": "server"
+    }
+  ],
+  "edges": [
+    {
+      "from": "lb",
+      "to": "app1"
+    },
+    {
+      "from": "lb",
+      "to": "app2"
+    },
+    {
+      "from": "lb",
+      "to": "app3"
+    }
+  ],
+  "events": [
+    {
+      "atSeconds": 40,
+      "node": "app3",
+      "down": true,
+      "reason": "app3 crashes; the balancer's health check takes it out of rotation"
+    },
+    {
+      "atSeconds": 100,
+      "node": "app3",
+      "down": false,
+      "reason": "app3 restarts and passes its health check again"
+    }
+  ],
+  "clients": [
+    {
+      "id": "town",
+      "to": "lb",
+      "rate": {
+        "kind": "constant",
+        "rps": 36
+      },
+      "mix": {
+        "read": 90,
+        "write": 10
+      },
+      "source": "Rate: 80% of three servers' derived capacity (3 × 15 req/s, components/server.json), so losing one leaves 2 × 15 = 30 req/s for 36 (120%). Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013)."
+    }
+  ]
+}

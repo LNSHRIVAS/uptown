@@ -1,9 +1,10 @@
+import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
 import ok from "@uptown/content/scenarios/single-server-ok.json";
 import { describe, expect, it } from "vitest";
 import { reportHeader, reportRow } from "./report";
 import { parseScenario, runScenario, ScenarioError } from "./scenario";
-import type { Snapshot } from "./types";
+import type { NodeMetrics, Snapshot } from "./types";
 
 function secondsOf(json: unknown): Snapshot[] {
   const seconds: Snapshot[] = [];
@@ -225,6 +226,74 @@ describe("runScenario", () => {
     // collapses to ~0 while the server stays busy.
     expect(end.totals.errorFraction).toBeGreaterThan(0.99);
     expect(end.totals.throughput).toBeLessThan(0.15);
+  });
+});
+
+describe("load-balancer-three-servers", () => {
+  const seconds = secondsOf(threeServers);
+  const at = (t: number) => seconds[t - 1]!;
+  const node = (t: number, id: string): NodeMetrics =>
+    at(t).nodes.find((n) => n.nodeId === id)!;
+  const apps = ["app1", "app2", "app3"];
+
+  it("spreads 36 req/s evenly: each server at 80%, the balancer barely busy", () => {
+    const steady = at(35);
+    for (const id of apps) {
+      expect(node(35, id).arrivalRate).toBeCloseTo(12, 3);
+      expect(node(35, id).utilization).toBeCloseTo(0.8, 3);
+    }
+    expect(node(35, "lb").utilization).toBeLessThan(0.1);
+    expect(steady.totals.throughput).toBeCloseTo(36, 3);
+    expect(steady.totals.errorRate).toBeLessThan(1e-6);
+    // S = 200 ms plus the M/M/3 wait at 80% (Wq ≈ 220 ms): p50 ≈ 350 ms.
+    expect(steady.totals.p50Ms).toBeGreaterThan(300);
+    expect(steady.totals.p50Ms).toBeLessThan(400);
+    // 3 × $25 dynos + one $0.0225/h balancer.
+    expect(steady.totals.costPerMonth).toBeCloseTo(
+      3 * 0.034 * 730 + 0.0225 * 730,
+      6,
+    );
+  });
+
+  it("with app3 down the balancer skips it and the other two overload", () => {
+    for (const t of [45, 70, 95]) {
+      expect(node(t, "app3").down).toBe(true);
+      expect(node(t, "app3").arrivalRate).toBe(0);
+      expect(node(t, "app1").utilization).toBeGreaterThan(1);
+      expect(node(t, "app1").utilization).toBeCloseTo(
+        node(t, "app2").utilization,
+        9,
+      );
+    }
+    // Queues and latency keep climbing while it is down.
+    expect(node(95, "app1").queueDepth).toBeGreaterThan(
+      2 * node(60, "app1").queueDepth,
+    );
+    expect(at(95).totals.p50Ms).toBeGreaterThan(10 * at(35).totals.p50Ms);
+    expect(at(95).totals.throughput).toBeLessThan(30.5);
+    // Few requests fail yet: waits are still under the 30 s timeout.
+    expect(at(95).totals.errorFraction).toBeLessThan(0.02);
+  });
+
+  it("the balancer's connections fill up with requests waiting behind it", () => {
+    // 256 slots, each held for the servers' growing response time.
+    expect(node(99, "lb").utilization).toBeGreaterThan(0.9);
+    expect(node(99, "lb").responseMs).toBeGreaterThan(
+      10 * node(35, "lb").responseMs,
+    );
+  });
+
+  it("after app3 comes back, the backlog drains and the system returns to steady state", () => {
+    expect(node(101, "app3").down).toBe(false);
+    expect(node(101, "app3").arrivalRate).toBeGreaterThan(10);
+    // Draining: more completes than arrives.
+    expect(at(110).totals.throughput).toBeGreaterThan(40);
+    const end = at(200);
+    for (const id of apps) {
+      expect(node(200, id).utilization).toBeCloseTo(0.8, 3);
+    }
+    expect(end.totals.throughput).toBeCloseTo(36, 3);
+    expect(end.totals.p50Ms).toBeCloseTo(at(35).totals.p50Ms, 0);
   });
 });
 
