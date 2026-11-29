@@ -384,12 +384,12 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     jobTotals.errorRate += result.metrics.jobErrorRate;
     costPerHour += result.metrics.costPerHour;
 
-    // Abandoned work goes on downstream as abandoned load: requests the node
-    // gave up on mid-call along its sync edges (those are the calls it
-    // made), and abandoned requests it served along every edge, as for any
+    // Abandoned work goes on downstream as abandoned load: requests that
+    // timed out here (the node still works on them and makes their calls),
+    // and abandoned requests it served, along every edge, as for any
     // request. Abandoned work that ends here just stops.
     const abandonedOut = [
-      routeServed(result.midCall, edges.filter(isSync), hits).forwarded,
+      routeServed(result.midCall, edges, hits).forwarded,
       routeServed(result.abandonedOnward, edges, hits).forwarded,
     ];
     for (const forwarded of abandonedOut) {
@@ -1026,9 +1026,9 @@ function serveNode(
   /** Jobs served in time, by type. */
   jobsServed: TrafficMix;
   /**
-   * Requests the node gave up on mid-call, by type: its calls go on
-   * downstream as abandoned load. Live ones and jobs count as errors here;
-   * abandoned ones already had.
+   * Requests that timed out here, by type: the node still worked on them,
+   * so their calls go on downstream as abandoned load. Live ones and jobs
+   * count as errors here; abandoned ones already had.
    */
   midCall: TrafficMix;
   /** Abandoned requests the node served, which go on downstream like any other. */
@@ -1058,6 +1058,7 @@ function serveNode(
     downstreamMs,
     queueCapacity,
     timeoutMs: spec.timeoutMs,
+    dropStale: spec.dropStaleRequests === true,
     dtSeconds,
     inSystem:
       sumMix(queued.live) + sumMix(queued.jobs) + sumMix(queued.abandoned),

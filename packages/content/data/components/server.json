@@ -26,5 +26,9 @@
   "timeoutMs": {
     "value": 30000,
     "source": "Heroku router request timeout: 30 s before an H12 Request Timeout error. https://devcenter.heroku.com/articles/request-timeout"
+  },
+  "dropStaleRequests": {
+    "value": false,
+    "source": "A default Rails app on Heroku works on every request it takes in, even after the router gave up on it: \"While the router has returned a response to the client, your application will not know that the request it is processing has reached a time-out, and your application will continue to work on the request.\" (Heroku Dev Center, Request Timeout, https://devcenter.heroku.com/articles/request-timeout). The fix is an upgrade, rack-timeout's wait_timeout: \"When a request has a wait time greater than wait_timeout, it'll be dropped without ever being sent down to the application\"; \"wait_timeout is set at a default of 30 seconds, matching Heroku's router's timeout\" (rack-timeout docs, Settings, https://github.com/zombocom/rack-timeout/blob/main/doc/settings.md). With it on, the node's timeoutMs is the wait_timeout."
   }
 }

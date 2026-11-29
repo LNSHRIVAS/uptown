@@ -89,6 +89,7 @@ export function componentSpecFromContent(
     hitRate: defaults.hitRate?.value ?? 0,
     failOpen: defaults.failOpen?.value ?? false,
     aside: defaults.aside?.value ?? false,
+    dropStaleRequests: defaults.dropStaleRequests?.value ?? false,
     ...(defaults.cachedTypes === undefined
       ? {}
       : { cachedTypes: requestTypes(defaults.cachedTypes.value, defaults.id) }),

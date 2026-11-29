@@ -5,6 +5,7 @@ import withCdn from "@uptown/content/scenarios/cdn-static-with-cdn.json";
 import noCdn from "@uptown/content/scenarios/cdn-static-no-cdn.json";
 import uploadsQueue from "@uptown/content/scenarios/uploads-queue.json";
 import uploadsSync from "@uptown/content/scenarios/uploads-sync.json";
+import uploadsRackTimeout from "@uptown/content/scenarios/uploads-sync-rack-timeout.json";
 import { describe, expect, it } from "vitest";
 import { hasJobs, reportHeader, reportRow } from "./report";
 import { parseScenario, runScenario } from "./scenario";
@@ -89,6 +90,42 @@ describe("festival photo uploads, synchronous or through a queue", () => {
       expect(s.totals.throughput).toBeLessThan(reads / 2);
       expect(s.totals.errorFraction).toBeGreaterThan(0.5);
     }
+  });
+
+  it("resized synchronously, the resizers stay busy with wasted work for citizens who already got an error", () => {
+    for (const s of between(sync, 60, 90)) {
+      const r = node(s, "resizer");
+      expect(r.utilization).toBeGreaterThan(0.8);
+      expect(r.wastedRate).toBeGreaterThan(
+        0.5 * r.servedRate + 0.5 * r.wastedRate,
+      );
+      expect(s.totals.throughput).toBeLessThan(0.5);
+    }
+  });
+
+  it("with rack-timeout dropping stale requests, the site recovers sooner", () => {
+    const rack = secondsOf(uploadsRackTimeout);
+    const scenario = parseScenario(uploadsRackTimeout);
+    expect(
+      scenario.topology.nodes.find((n) => n.id === "app")?.spec
+        .dropStaleRequests,
+    ).toBe(true);
+    const calmAfter = (seconds: Snapshot[]) =>
+      seconds.findIndex(
+        (s, i) =>
+          i >= 100 &&
+          s.totals.errorFraction < 0.01 &&
+          node(s, "app").queueDepth < 1,
+      ) + 1;
+    const errorsStop = (seconds: Snapshot[]) =>
+      seconds.findIndex((s, i) => i >= 100 && s.totals.errorFraction < 0.01) +
+      1;
+    expect(errorsStop(rack)).toBeLessThan(errorsStop(sync) - 15);
+    expect(calmAfter(rack)).toBeLessThan(calmAfter(sync) - 30);
+    // The app's queue never holds more than the timeout's worth of work.
+    const peakRack = Math.max(...rack.map((s) => node(s, "app").queueDepth));
+    const peakSync = Math.max(...sync.map((s) => node(s, "app").queueDepth));
+    expect(peakRack).toBeLessThan(peakSync);
   });
 
   it("through a queue, the burst only grows the backlog", () => {

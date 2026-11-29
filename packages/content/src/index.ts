@@ -77,6 +77,12 @@ export interface ComponentDefaults {
   /** How long a request may wait before it fails as a timeout, in ms. */
   readonly timeoutMs: Sourced<number>;
   /**
+   * Whether requests that waited past timeoutMs are dropped before the
+   * component works on them (rack-timeout's wait_timeout). Absent means
+   * false: it works on every request it takes in, stale or not.
+   */
+  readonly dropStaleRequests?: Sourced<boolean>;
+  /**
    * Whether the component health-checks its downstream targets and routes
    * only to healthy ones (a load balancer). Absent means false.
    */

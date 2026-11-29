@@ -77,7 +77,9 @@ const components: Readonly<Record<string, ComponentDefaults>> =
  * what its service's requests cost, queries per request by profile for each
  * type it changes ("queries": { "read": { "counts": { "pk-lookup": 0.6,
  * "unindexed-scan": 0.8 }, "reason": "..." } }), and whether its tables
- * have their indexes ("indexed": true). Edges may carry a routing "weight",
+ * have their indexes ("indexed": true), and a server node whether it drops
+ * stale requests ("dropStaleRequests": true, the player's rack-timeout).
+ * Edges may carry a routing "weight",
  * nodes a "down" flag, and "events" mark nodes down or up, or add or drop
  * their indexes, during the run. Throws ScenarioError (or the
  * topology/client error) with what to fix.
@@ -97,13 +99,24 @@ export function parseScenario(json: unknown): Scenario {
     const hitRate = n["hitRate"];
     const queries = n["queries"];
     const indexed = n["indexed"];
+    const dropStale = n["dropStaleRequests"];
+    const spec = withOverrides(
+      componentSpecFromContent(defaults),
+      n["overrides"],
+      `nodes[${i}].overrides`,
+    );
     return {
       id: string(n["id"], `nodes[${i}].id`),
-      spec: withOverrides(
-        componentSpecFromContent(defaults),
-        n["overrides"],
-        `nodes[${i}].overrides`,
-      ),
+      spec:
+        dropStale === undefined
+          ? spec
+          : Object.freeze({
+              ...spec,
+              dropStaleRequests: boolean(
+                dropStale,
+                `nodes[${i}].dropStaleRequests`,
+              ),
+            }),
       instances: number(n["instances"] ?? 1, `nodes[${i}].instances`),
       ...(down === undefined
         ? {}

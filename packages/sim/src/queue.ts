@@ -48,6 +48,14 @@ export interface QueueInput {
   /** Length of the tick, s. */
   readonly dtSeconds: number;
   /**
+   * Drop requests that waited past the timeout before working on them
+   * (rack-timeout's wait_timeout): the queue then holds at most what can
+   * start within timeoutMs, c × T / S_eff, and arrivals beyond that are
+   * turned away at no cost. Without it (the default) every request that
+   * leaves the queue is worked on, stale or not.
+   */
+  readonly dropStale?: boolean;
+  /**
    * N: requests at the node from earlier ticks, waiting or in its own work.
    * Requests in a sync call are counted at the downstream, not here.
    */
@@ -67,9 +75,11 @@ export interface QueueResult {
   /** Requests per second whose wait plus downstream time passed the timeout. */
   readonly timedOutRate: number;
   /**
-   * The part of timedOutRate that failed mid-call (T − D < wait ≤ T): the
-   * caller gave up after making its sync calls, so the downstreams still
-   * do the work. 0 when D = 0.
+   * The part of timedOutRate the node still works on, making its calls:
+   * all of it. A request whose client gave up (its wait plus D passes T) is
+   * processed anyway, as a Heroku dyno keeps working on a request after the
+   * router's 30 s timeout, so its calls go on downstream as abandoned load.
+   * (Its client counts it as an error once, here.)
    */
   readonly abandonedRate: number;
   /** droppedRate + timedOutRate. */
@@ -199,7 +209,6 @@ export function serveQueue(input: QueueInput): QueueResult {
     arrivalRate,
     servers,
     serviceTimeMs,
-    queueCapacity,
     timeoutMs,
     dtSeconds,
     inSystem,
@@ -211,6 +220,16 @@ export function serveQueue(input: QueueInput): QueueResult {
   const waitBudgetMs = Math.max(0, timeoutMs - downstreamMs);
   const capacity = (servers * MS_PER_SECOND) / effectiveServiceMs;
   const utilization = arrivalRate / capacity;
+  // Dropping stale requests bounds the queue in time: it holds at most what
+  // can start within T, c × T / S_eff (at least one slot). What does not
+  // fit is turned away at no cost: the same rates as dropping it at the
+  // head when it is found stale, though the client is told at once here.
+  const queueCapacity = input.dropStale
+    ? Math.min(
+        input.queueCapacity,
+        Math.max(1, (capacity * timeoutMs) / MS_PER_SECOND),
+      )
+    : input.queueCapacity;
 
   // Requests here at effective utilization ρe, and what is left after a tick
   // of service at that utilization. Both increase with ρe. Of the c·ρe busy
@@ -272,10 +291,11 @@ export function serveQueue(input: QueueInput): QueueResult {
   // have failed: P(fifo + Exp(random) > T − D). For the steady state this is
   // e^(−(T − D)/Wq). With D = 0 the timeout covers the wait alone.
   //
-  // With D fixed, they split in two. Those that waited past T itself failed
-  // in the queue and never made their calls. The rest, T − D < wait ≤ T,
-  // failed mid-call: the caller gave up while the downstream still had the
-  // request, P(wait > T − D) − P(wait > T).
+  // Every one of them is still worked on: the node does not know its
+  // client gave up (a Heroku dyno keeps working after the router's H12), so
+  // its own work takes S and its calls go on downstream as abandoned load,
+  // whether it waited past T itself or failed mid-call (T − D < wait ≤ T).
+  // That is the thread time S_eff the capacity already charges it.
   const waitExceeds = (limitMs: number) => {
     if (fifoWaitMs >= limitMs) return 1;
     if (randomWaitMs > 0)
@@ -283,8 +303,6 @@ export function serveQueue(input: QueueInput): QueueResult {
     return 0;
   };
   const timedOutShare = waitExceeds(waitBudgetMs);
-  const midCallShare =
-    downstreamMs > 0 ? timedOutShare - waitExceeds(timeoutMs) : 0;
 
   const timedOutRate = outflowRate * timedOutShare;
   const droppedRate = dropped / dtSeconds;
@@ -293,7 +311,7 @@ export function serveQueue(input: QueueInput): QueueResult {
     servedRate: outflowRate - timedOutRate,
     droppedRate,
     timedOutRate,
-    abandonedRate: outflowRate * midCallShare,
+    abandonedRate: timedOutRate,
     errorRate: droppedRate + timedOutRate,
     utilization,
     inSystem: nextInSystem,

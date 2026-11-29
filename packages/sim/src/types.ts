@@ -80,6 +80,13 @@ export interface ComponentSpec {
   /** A request that would wait longer than this fails as a timeout, in ms. */
   readonly timeoutMs: number;
   /**
+   * Drop requests that waited past timeoutMs before working on them
+   * (rack-timeout's wait_timeout). Without it (the default) the node works
+   * on every request it takes in, even one its client already gave up on,
+   * and that request's calls go on downstream as abandoned load.
+   */
+  readonly dropStaleRequests?: boolean;
+  /**
    * Whether the node health-checks its downstreams (a load balancer does):
    * it routes only to targets that are up, re-splitting by weight over
    * them, and fails the requests of a type whose targets are all down.
