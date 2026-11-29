@@ -9,9 +9,18 @@
 // closes. The layout comes from scene/layout.ts, every look
 // from scene/theme.ts and every mapping from scene/visuals.ts.
 import { Line, MapControls } from "@react-three/drei";
-import { Color, Matrix4, type InstancedMesh } from "three";
+import {
+  Color,
+  Matrix4,
+  Plane,
+  Raycaster,
+  Vector2,
+  Vector3,
+  type InstancedMesh,
+} from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +28,11 @@ import {
   type ComponentRef,
 } from "react";
 import { useUi } from "../store";
+import { select, useBuild } from "../ui/builder/buildStore";
+import { BUILD_ROOM, designMap } from "../ui/builder/edits";
+import { DESIGN_SCENARIO_ID } from "../worker-api";
+import { BuildFloor, DoorPiece } from "./BuildFloor";
+import { setFloorProbe, setFloorProjector } from "./pointer";
 import {
   clampTarget,
   floorTiles,
@@ -26,9 +40,11 @@ import {
   insetsFrom,
   ISO_DIRECTION,
   NO_INSETS,
+  toPlan,
   toWorld,
   layoutScene,
   type Cable,
+  type Floor,
   type Insets,
   type SceneLayout,
 } from "./layout";
@@ -40,21 +56,46 @@ import { Traffic } from "./Traffic";
 
 export function DataCenterView() {
   const scenarioId = useUi((s) => s.frame?.scenario.id ?? null);
-  // The wiring is fixed per scenario: lay it out again only on a new one.
+  const design = useBuild((s) => s.history?.present ?? null);
+  const catalog = useBuild((s) => s.catalog);
+  // A design on the floor is drawn from the build store (the player's
+  // placement, with the door); a scenario from its fixed wiring.
+  const showDesign = scenarioId === DESIGN_SCENARIO_ID && design !== null;
+  const source = showDesign ? design : scenarioId;
+  // Lay it out again only when the wiring changes: a new scenario, an edit.
   const [current, setCurrent] = useState<{
-    readonly id: string;
+    readonly source: unknown;
+    readonly key: string;
     readonly layout: SceneLayout;
   } | null>(null);
-  if (scenarioId !== (current?.id ?? null)) {
+  if (source !== (current?.source ?? null)) {
     const map = useUi.getState().frame?.scenario.map;
     setCurrent(
-      scenarioId === null || map === undefined
-        ? null
-        : { id: scenarioId, layout: layoutScene(map) },
+      showDesign
+        ? {
+            source,
+            key: DESIGN_SCENARIO_ID,
+            layout: layoutScene(
+              designMap(
+                design,
+                theme.layout.cell,
+                Object.fromEntries(
+                  (catalog?.cards ?? []).map((c) => [c.component, c.name]),
+                ),
+                catalog?.service?.door ?? "The door",
+              ),
+              theme,
+              { floor: buildFloor() },
+            ),
+          }
+        : scenarioId === null || map === undefined
+          ? null
+          : { source, key: scenarioId, layout: layoutScene(map) },
     );
   }
   const labels: LabelRegistry = useRef(new Map());
   const pointing = useUi((s) => s.hovered !== null);
+  const building = useBuild((s) => s.active);
   return (
     <div
       style={{
@@ -63,22 +104,80 @@ export function DataCenterView() {
         height: "100%",
         cursor: pointing ? "pointer" : undefined,
       }}
+      data-building={building}
     >
       {/* Transparent round the room: the town shows through. */}
       <Canvas orthographic shadows flat dpr={[1, 2]} gl={{ alpha: true }}>
+        <PointerProbe />
         {/* A new scenario remounts the floor, so its fit starts fresh. */}
         {current !== null && (
-          <DataCenter key={current.id} layout={current.layout} />
+          <DataCenter key={current.key} layout={current.layout} />
         )}
         {current !== null && (
           <LabelTracker layout={current.layout} labels={labels} />
         )}
       </Canvas>
       {current !== null && (
-        <NodeLabels key={current.id} layout={current.layout} labels={labels} />
+        <NodeLabels key={current.key} layout={current.layout} labels={labels} />
       )}
     </div>
   );
+}
+
+/** The build room's floor on the plan (BUILD_ROOM, in tiles). */
+function buildFloor(): Floor {
+  const cell = theme.grid.cellSize;
+  return {
+    centre: {
+      u: ((BUILD_ROOM.minU + BUILD_ROOM.maxU) / 2) * cell,
+      v: ((BUILD_ROOM.minV + BUILD_ROOM.maxV) / 2) * cell,
+    },
+    width: (BUILD_ROOM.maxU - BUILD_ROOM.minU) * cell,
+    depth: (BUILD_ROOM.maxV - BUILD_ROOM.minV) * cell,
+  };
+}
+
+/**
+ * Registers the floor probe (scene/pointer.ts): a screen point to the
+ * point on the floor under it, by a ray from the camera.
+ */
+function PointerProbe() {
+  const get = useThree((s) => s.get);
+  useEffect(() => {
+    const ray = new Raycaster();
+    const ground = new Plane(new Vector3(0, 1, 0), 0);
+    const hit = new Vector3();
+    const ndc = new Vector2();
+    setFloorProbe((cx, cy) => {
+      const { camera, gl } = get();
+      const r = gl.domElement.getBoundingClientRect();
+      if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom)
+        return null;
+      ndc.set(
+        ((cx - r.left) / r.width) * 2 - 1,
+        -((cy - r.top) / r.height) * 2 + 1,
+      );
+      ray.setFromCamera(ndc, camera);
+      if (ray.ray.intersectPlane(ground, hit) === null) return null;
+      return toPlan(hit);
+    });
+    const at = new Vector3();
+    setFloorProjector((u, v, y) => {
+      const { camera, gl } = get();
+      const r = gl.domElement.getBoundingClientRect();
+      const w = toWorld({ u, v }, y);
+      at.set(w.x, w.y, w.z).project(camera);
+      return {
+        x: r.left + ((at.x + 1) / 2) * r.width,
+        y: r.top + ((1 - at.y) / 2) * r.height,
+      };
+    });
+    return () => {
+      setFloorProbe(null);
+      setFloorProjector(null);
+    };
+  }, [get]);
+  return null;
 }
 
 function DataCenter({ layout }: { readonly layout: SceneLayout }) {
@@ -135,9 +234,11 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
           receiveShadow
           onPointerOver={() => useUi.getState().setHovered(null)}
           onClick={(e) => {
-            // A click on the bare floor (not a pan) closes the panel.
-            if (e.delta <= theme.selection.clickSlopPx)
-              useUi.getState().setSelected(null);
+            // A click on the bare floor (not a pan) closes the panel, or
+            // drops the build selection.
+            if (e.delta > theme.selection.clickSlopPx) return;
+            if (useBuild.getState().active) select(null);
+            else useUi.getState().setSelected(null);
           }}
         >
           <planeGeometry args={[floor.width, floor.depth]} />
@@ -148,9 +249,14 @@ function DataCenter({ layout }: { readonly layout: SceneLayout }) {
         <CableLine key={i} cable={cable} />
       ))}
       <Traffic layout={layout} live={live} />
-      {layout.nodes.map((node) => (
-        <NodeBlock key={node.id} node={node} live={live} />
-      ))}
+      {layout.nodes.map((node) =>
+        node.kind === "door" ? (
+          <DoorPiece key={node.id} node={node} />
+        ) : (
+          <NodeBlock key={node.id} node={node} live={live} />
+        ),
+      )}
+      <BuildFloor layout={layout} />
     </>
   );
 }
@@ -280,11 +386,24 @@ function Lamps({ layout }: { readonly layout: SceneLayout }) {
 }
 
 function CableLine({ cable }: { readonly cable: Cable }) {
+  const selected = useBuild(
+    (s) =>
+      s.selection?.kind === "cable" &&
+      s.selection.from === cable.from &&
+      s.selection.to === cable.to,
+  );
+  const width = cable.async ? theme.cable.widthAsync : theme.cable.widthSync;
   return (
     <Line
       points={cable.points.map((p) => [p.x, p.y, p.z] as const)}
-      color={cable.async ? theme.colors.cableAsync : theme.colors.cableSync}
-      lineWidth={cable.async ? theme.cable.widthAsync : theme.cable.widthSync}
+      color={
+        selected
+          ? theme.build.selected
+          : cable.async
+            ? theme.colors.cableAsync
+            : theme.colors.cableSync
+      }
+      lineWidth={selected ? width * 2 : width}
       dashed={cable.async}
       dashSize={theme.cable.dashSize}
       gapSize={theme.cable.gapSize}
@@ -295,6 +414,7 @@ function CableLine({ cable }: { readonly cable: Cable }) {
 /** The floating UI the fit keeps the nodes clear of. */
 const COVERS = [
   ".panel[data-open='true']",
+  ".build-drawer",
   ".engineer",
   ".hud",
   ".brand",

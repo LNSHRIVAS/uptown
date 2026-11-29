@@ -77,7 +77,7 @@ function NodeLabel({
       className="node-label"
       style={hovered ? { ...labelRow, zIndex: 10 } : labelRow}
     >
-      <span style={label}>{node.id}</span>
+      <span style={label}>{node.kind === "door" ? node.name : node.id}</span>
       {units.badge !== null && <span style={badge}>×{units.badge}</span>}
       {offline && <span style={offSign}>off</span>}
       {overloaded && <span style={overloadSign}>overloaded</span>}

@@ -185,6 +185,9 @@ export interface WorkerFrame {
 export type Size = "small" | "medium" | "large";
 export const SIZES: readonly Size[] = ["small", "medium", "large"];
 
+/** The scenario id a running design takes in frames. */
+export const DESIGN_SCENARIO_ID = "design";
+
 /** The id the door takes as a cable's caller in a design. */
 export const DOOR = "door";
 

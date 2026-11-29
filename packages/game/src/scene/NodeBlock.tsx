@@ -17,6 +17,7 @@ import {
   Object3D,
 } from "three";
 import { useUi } from "../store";
+import { clickPiece, useBuild } from "../ui/builder/buildStore";
 import {
   facingCamera,
   instanceUnits,
@@ -77,11 +78,13 @@ export function NodeBlock({
     onPointerOut: () => {
       if (useUi.getState().hovered === node.id) setHovered(null);
     },
-    // A click (not the end of a pan) opens the node's engineer panel.
+    // A click (not the end of a pan) opens the node's engineer panel,
+    // or while building selects it (or connects the selected piece to it).
     onClick: (e: ThreeEvent<MouseEvent>) => {
       e.stopPropagation();
       if (e.delta > theme.selection.clickSlopPx) return;
-      setSelected(node.id);
+      if (useBuild.getState().active) clickPiece(node.id);
+      else setSelected(node.id);
     },
   };
 
@@ -149,7 +152,7 @@ function Glow({
 }
 
 /** A ring on the floor round the node whose engineer panel is open. */
-function SelectionRing({ radius }: { readonly radius: number }) {
+export function SelectionRing({ radius }: { readonly radius: number }) {
   const r = radius + theme.selection.gap;
   return (
     <mesh

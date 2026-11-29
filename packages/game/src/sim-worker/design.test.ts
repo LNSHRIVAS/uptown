@@ -218,7 +218,7 @@ describe("designReport", () => {
       {
         level: "warning",
         message:
-          "Spare (app server) isn't connected to the bakery's door, so no traffic reaches it.",
+          "The app server \"spare\" isn't connected to the bakery's door, so no traffic reaches it.",
         pieces: ["spare"],
       },
     ]);

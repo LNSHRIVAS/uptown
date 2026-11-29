@@ -25,9 +25,9 @@ export interface Tile {
 export const BUILD_ROOM = {
   /** The floor's tiles, from its back corner (u, v) to its front one. */
   minU: -1,
-  maxU: 15,
-  minV: -6,
-  maxV: 6,
+  maxU: 13,
+  minV: -5,
+  maxV: 5,
   /** Pieces keep this many tiles from the floor's edges. */
   margin: 1,
   /** Pieces keep at least this many tiles apart (and from the door). */
@@ -155,18 +155,23 @@ export function connect(
 ): EditResult {
   if (from === to) return no("A piece can't call itself.");
   if (to === DOOR) {
-    return no("Traffic only comes in through the door. Click the door first, then a piece.");
+    return no(
+      "Traffic only comes in through the door. Click the door first, then a piece.",
+    );
   }
   if (!design.pieces.some((p) => p.id === to)) return no(`No piece "${to}".`);
   if (from === DOOR) {
-    if (design.clients.length === 0) return no("Nobody comes in through this door.");
-    if (design.clients.every((c) => c.to === to)) return no("The door already sends its traffic there.");
+    if (design.clients.length === 0)
+      return no("Nobody comes in through this door.");
+    if (design.clients.every((c) => c.to === to))
+      return no("The door already sends its traffic there.");
     return ok({
       ...design,
       clients: design.clients.map((c) => ({ ...c, to })),
     });
   }
-  if (!design.pieces.some((p) => p.id === from)) return no(`No piece "${from}".`);
+  if (!design.pieces.some((p) => p.id === from))
+    return no(`No piece "${from}".`);
   if (design.cables.some((c) => c.from === from && c.to === to)) {
     return no(`${from} already calls ${to}.`);
   }
@@ -175,12 +180,18 @@ export function connect(
 }
 
 /** Removes the cable from `from` to `to` (from the door: its traffic goes nowhere). */
-export function removeCable(design: Design, from: string, to: string): EditResult {
+export function removeCable(
+  design: Design,
+  from: string,
+  to: string,
+): EditResult {
   if (from === DOOR) {
     if (!design.clients.some((c) => c.to === to)) return no("No such cable.");
     return ok({
       ...design,
-      clients: design.clients.map((c) => (c.to === to ? { ...c, to: null } : c)),
+      clients: design.clients.map((c) =>
+        c.to === to ? { ...c, to: null } : c,
+      ),
     });
   }
   if (!design.cables.some((c) => c.from === from && c.to === to)) {
@@ -199,7 +210,8 @@ export function setCableMode(
   to: string,
   mode: "sync" | "async",
 ): EditResult {
-  if (from === DOOR) return no("The door's townsfolk always wait for an answer.");
+  if (from === DOOR)
+    return no("The door's townsfolk always wait for an answer.");
   if (!design.cables.some((c) => c.from === from && c.to === to)) {
     return no("No such cable.");
   }
@@ -223,8 +235,13 @@ export function setSize(
 }
 
 /** Sets a piece's instances: a whole number, at least 1 (delete it to have none). */
-export function setInstances(design: Design, id: string, n: number): EditResult {
-  if (!Number.isInteger(n) || n < 1) return no("A piece needs at least one instance.");
+export function setInstances(
+  design: Design,
+  id: string,
+  n: number,
+): EditResult {
+  if (!Number.isInteger(n) || n < 1)
+    return no("A piece needs at least one instance.");
   return ok(mapPiece(design, id, (p) => ({ ...p, instances: n })));
 }
 

@@ -65,9 +65,9 @@ describe("placing pieces", () => {
     // Too close to it: moved aside.
     const two = done(addPiece(d, "database", "small", { u: 4, v: 1 }));
     const t = two.pieces[1]!.tile;
-    expect(Math.max(Math.abs(t.u - 4), Math.abs(t.v - 1))).toBeGreaterThanOrEqual(
-      BUILD_ROOM.spacing,
-    );
+    expect(
+      Math.max(Math.abs(t.u - 4), Math.abs(t.v - 1)),
+    ).toBeGreaterThanOrEqual(BUILD_ROOM.spacing);
     expect(isFree(empty, DOOR_TILE)).toBe(false);
     expect(isFree(empty, { u: 100, v: 0 })).toBe(false);
     expect(nearestFree(empty, { u: 100, v: 0 })!.u).toBe(
@@ -78,7 +78,10 @@ describe("placing pieces", () => {
   it("moves a piece, keeping its spacing", () => {
     const d = built();
     const moved = done(movePiece(d, "app", { u: 6, v: 3 }));
-    expect(moved.pieces.find((p) => p.id === "app")!.tile).toEqual({ u: 6, v: 3 });
+    expect(moved.pieces.find((p) => p.id === "app")!.tile).toEqual({
+      u: 6,
+      v: 3,
+    });
     // Onto the database: next to it instead.
     const blocked = done(movePiece(d, "app", { u: 10, v: 0 }));
     expect(blocked.pieces.find((p) => p.id === "app")!.tile).not.toEqual({
@@ -169,14 +172,22 @@ describe("undo and redo", () => {
 
 describe("designMap", () => {
   it("draws the pieces where placed, the cables in order, then the door and its cable", () => {
-    const map = designMap(built(), { flow: 4, row: 3 }, { server: "App server" }, "The bakery's door");
+    const map = designMap(
+      built(),
+      { flow: 4, row: 3 },
+      { server: "App server" },
+      "The bakery's door",
+    );
     expect(map.nodes.map((n) => n.id)).toEqual(["lb", "app", "db", DOOR]);
     expect(map.nodes[1]).toMatchObject({
       kind: "server",
       name: "App server",
       position: { x: 1.5, y: 0 },
     });
-    expect(map.nodes[3]).toMatchObject({ kind: "door", name: "The bakery's door" });
+    expect(map.nodes[3]).toMatchObject({
+      kind: "door",
+      name: "The bakery's door",
+    });
     expect(map.edges.map((e) => `${e.from}>${e.to}`)).toEqual([
       "lb>app",
       "app>db",

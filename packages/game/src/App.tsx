@@ -9,6 +9,8 @@ import { QualityPicker } from "./ui/QualityPicker";
 import { ScenarioPicker } from "./ui/ScenarioPicker";
 import { TotalsReadout } from "./ui/TotalsReadout";
 import { useUi } from "./store";
+import { BuildButton, BuildUi } from "./ui/builder/BuildUi";
+import { closeBuild, useBuild } from "./ui/builder/buildStore";
 
 // The scene always fills the window: the town by default, the data center
 // once the player clicks its building (the camera zooms in, the roof lifts
@@ -20,6 +22,7 @@ export function App() {
   const open = useUi((s) => s.panelOpen);
   const setOpen = useUi((s) => s.setPanelOpen);
   const view = useUi((s) => s.view);
+  const building = useBuild((s) => s.active);
   const engineer = useUi(
     (s) =>
       s.selected !== null &&
@@ -29,8 +32,9 @@ export function App() {
     <div
       className="app"
       data-panel={open ? "open" : "closed"}
-      data-engineer={engineer ? "open" : "closed"}
+      data-engineer={engineer && !building ? "open" : "closed"}
       data-view={view}
+      data-building={building}
     >
       <section className="canvas">
         <TownView active={view !== "datacenter"} />
@@ -42,15 +46,22 @@ export function App() {
       </header>
       <Hud />
       <Hint />
-      {view === "datacenter" && <EngineerPanel />}
-      {view === "datacenter" && (
-        <button
-          type="button"
-          className="back-to-town"
-          onClick={() => useUi.getState().setView("leaving")}
-        >
-          ‹ Back to town
-        </button>
+      {view === "datacenter" && !building && <EngineerPanel />}
+      {view === "datacenter" && <BuildUi />}
+      {view === "datacenter" && !building && (
+        <div className="dc-actions">
+          <button
+            type="button"
+            className="back-to-town"
+            onClick={() => {
+              closeBuild();
+              useUi.getState().setView("leaving");
+            }}
+          >
+            ‹ Back to town
+          </button>
+          <BuildButton />
+        </div>
       )}
       <button
         type="button"

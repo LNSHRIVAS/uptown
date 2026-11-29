@@ -202,6 +202,7 @@ export function autoCells(map: DataCenterMap): Map<string, Cell> {
 export function layoutScene(
   map: DataCenterMap,
   t: Theme = defaultTheme,
+  options: { readonly floor?: Floor } = {},
 ): SceneLayout {
   const auto = autoCells(map);
   const step = pitch(t);
@@ -258,7 +259,10 @@ export function layoutScene(
     };
   });
 
-  const bounds = planBoundsOf(nodes);
+  // With a given floor (the build room), the camera may pan over all of it.
+  const bounds = options.floor
+    ? floorBounds(options.floor)
+    : planBoundsOf(nodes);
   // Snapped to whole cells, so the grid's lines (drawn from the floor's
   // centre) pass through the nodes.
   const cell = t.grid.cellSize;
@@ -269,7 +273,7 @@ export function layoutScene(
     nodes,
     cables,
     bounds,
-    floor: {
+    floor: options.floor ?? {
       centre: {
         u: snap((bounds.minU + bounds.maxU) / 2),
         v: snap((bounds.minV + bounds.maxV) / 2),
@@ -364,6 +368,15 @@ function properlyCross(
   const o3 = orientation(c, d, a);
   const o4 = orientation(c, d, b);
   return o1 * o2 < 0 && o3 * o4 < 0;
+}
+
+function floorBounds(f: Floor): PlanBounds {
+  return {
+    minU: f.centre.u - f.width / 2,
+    maxU: f.centre.u + f.width / 2,
+    minV: f.centre.v - f.depth / 2,
+    maxV: f.centre.v + f.depth / 2,
+  };
 }
 
 function planBoundsOf(nodes: readonly PlacedNode[]): PlanBounds {

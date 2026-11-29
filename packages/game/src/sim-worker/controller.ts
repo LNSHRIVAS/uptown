@@ -21,6 +21,7 @@ import {
   type Snapshot,
 } from "@uptown/sim";
 import {
+  DESIGN_SCENARIO_ID,
   SPEEDS,
   type LoadOptions,
   type LoggedAction,
@@ -43,7 +44,7 @@ import {
 import { addSnapshot, emptyHistory, type History } from "./history";
 
 /** The scenario id a running design takes in frames. */
-export const DESIGN_ID = "design";
+export const DESIGN_ID = DESIGN_SCENARIO_ID;
 
 /** Wall ms between wakes while playing: about one 60 fps frame. */
 export const WAKE_INTERVAL_MS = 1000 / 60;

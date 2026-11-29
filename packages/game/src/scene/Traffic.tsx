@@ -6,6 +6,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
 import { CircleGeometry, InstancedMesh, Object3D } from "three";
+import { DOOR } from "../worker-api";
 import { facingCamera, type SceneLayout } from "./layout";
 import type { LiveRef } from "./live";
 import { softDisc } from "./textures";
@@ -63,8 +64,14 @@ export function Traffic({
     const edges = layout.cables.map((c, i) => {
       const e = l.edges[i];
       const matches = e !== undefined && e.from === c.from && e.to === c.to;
+      // The door's cable carries what comes in: its entry's arrivals.
+      const door = c.from === DOOR && !matches;
       return {
-        liveRate: matches ? e.liveRate : 0,
+        liveRate: matches
+          ? e.liveRate
+          : door
+            ? (l.nodes.get(c.to)?.arrivalRate ?? 0)
+            : 0,
         jobRate: matches ? e.jobRate : 0,
         abandonedRate: matches ? e.abandonedRate : 0,
         responseMs: l.nodes.get(c.to)?.responseMs ?? null,

@@ -288,7 +288,7 @@ function named(design: Design, id: string): string {
   const piece = design.pieces.find((p) => p.id === id);
   if (piece === undefined) return id;
   const card = cardDefaults.cards.find((c) => c.component === piece.kind);
-  return `${id} (${(card?.name ?? piece.kind).toLowerCase()})`;
+  return `the ${(card?.name ?? piece.kind).toLowerCase()} "${id}"`;
 }
 
 /** A cycle among the design's cables, as piece ids from and back to the first; null if none. */

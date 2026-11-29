@@ -327,6 +327,23 @@ export const theme = {
     /** Pointer travel, px, past which a press is a pan, not a click. */
     clickSlopPx: 4,
   },
+  /** Build mode: the selection, the ghost of a card being placed, the door. */
+  build: {
+    /** A selected cable (a selected piece has the selection ring). */
+    selected: "#2f7d5a",
+    /** The see-through block showing where a dragged card will stand. */
+    ghostOpacity: 0.5,
+    /** Invisible hit width round a cable, world units, so it is easy to click. */
+    cableHitWidth: 0.45,
+    door: {
+      frame: "#b4643f",
+      panel: "#7fa88a",
+      knob: "#f2c14e",
+      mat: "#c98f5e",
+      width: 1.1,
+      height: 1.5,
+    },
+  },
   /** The engineer panel's sparklines (ui/EngineerPanel.tsx). */
   sparkline: {
     width: 104,
