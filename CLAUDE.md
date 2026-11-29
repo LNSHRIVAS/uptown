@@ -438,7 +438,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   `MAX_CATCH_UP_SECONDS` per wake and otherwise running slower than real
   time. At a scenario's `durationSeconds` it pauses as finished; Restart,
   or Keep running (`advanceScenario` holds the clients at their rate at
-  the end).
+  the end). With scripted events off (the player plays) it never stops:
+  keep running is on from the start, and the clock shows no end.
 - **Frames**: after each change the worker posts a `WorkerFrame` (latest
   snapshot, tick, simulated time, play state, node settings, tick timing,
   and `history`: the last 60 simulated seconds of each node's utilization,
@@ -459,7 +460,14 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - Latency may be `null` (no data): the UI shows `—`.
 - **Data center view** (`src/scene/`): an orthographic isometric camera
   (pan and zoom, no rotation) over the loaded scenario, fitted to its
-  nodes on load and clamped around them. Each scenario's wiring reaches
+  room (nodes, floor and walls) in the part of the window the floating
+  UI leaves free (`insetsFrom` charges each panel, the HUD and buttons to
+  the edge it sits against; `fitView` takes the insets), eased to a new
+  fit when a panel opens or closes, and clamped around the nodes. It is a
+  room inside the town's building: the floor on a plinth, low walls along
+  the back and sides (the front cut away), warm lamps (`theme.room`), and
+  a transparent canvas, so the town's last frame shows round it, blurred
+  and dimmed (`.dc-layer`). Each scenario's wiring reaches
   the page as `ScenarioInfo.map` (nodes with their component kind and
   optional position, edges with mode and filter, the clients' entry
   nodes); the instances and `offline` state come from each frame's
@@ -514,14 +522,21 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   the player's fix: events off, Add index at 100 s, recovered by 160 s.
 - **Town view** (`src/scene/town/`, the default view): the bakery
   district, a miniature on a cream plinth. `townLayout.ts` is the tile grid
-  (12 × 10, one Kenney tile per cell): streets, 10 houses, the park, the
-  square with its fountain, the bakery and the data center at the east
-  edge, plus each house's sidewalk route to each service's door and the
-  crowd's slots (a line along the sidewalk, then a cluster). Ground tiles
-  and trees are Kenney's CC0 models (`public/models/town.glb`, built by
-  `pnpm --filter @uptown/game assets` from `assets/`, meshopt, budget
-  checked), instanced per model and colour-graded warmer in the shader;
-  cottages (`cottages.ts`), the bakery's dressing, the data center
+  (12 × 10, one Kenney tile per cell): streets, 10 houses, the plaza with
+  its fountain, the bakery (two tiles, the landmark) and the data center
+  at the east edge, plus each house's sidewalk route to each service's
+  door and the crowd's slots (a line along the sidewalk, then a cluster).
+  `townProps.ts` places the rest with a fixed hash: trees of ten kinds
+  (some autumn accents), bushes and rocks, each house's front path,
+  picket fence, flowers, planter and mailbox, and the plaza's benches,
+  flower pots and seated citizens. Kenney's CC0 models (three kits, only
+  the used models committed, see `assets/README.md` and CREDITS.md) are
+  merged into `public/models/town.glb` by `pnpm --filter @uptown/game
+  assets` (meshopt, 3 MB budget), instanced per model and colour-graded
+  warmer in the shader; houses are City Kit Suburban models whose
+  colormap is repainted per style into the palette (`colormap.ts`, pure
+  and tested). The bakery (`cottages.ts`) with its awning and bread
+  signs, the benches and mailboxes (`Props.tsx`), the data center
   building and the citizens are built in code. Look and knobs in
   `townTheme.ts` (palette cream, sage, terracotta, sky blue; red only for
   problems). A **service** is a scenario entry node; `assignServices`
@@ -533,10 +548,12 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   past `crowd.inside`, log-scaled, capped by quality), `walkerRate`
   (offered req/s → citizens per wall second, log-scaled), `loadingShare`
   (p50, and p99 at half weight → share of the crowd with a loading
-  bubble), `visitOutcome` (error share → storm cloud and turn back),
+  bubble, at most `loading.maxShare`, about a quarter, so the crowd reads
+  as people), `visitOutcome` (error share → storm cloud and turn back),
   `successIcon` (heart under 800 ms p99, else a check) and
-  `dataCenterLook` (busiest node's heat in the windows; a red roof light
-  pulsing while any node is overloaded). `citizens.ts` is the cosmetic
+  `dataCenterLook` (busiest node's heat in the windows; a red beacon on a
+  mast with a soft glow, visible across town, pulsing only while any node
+  is overloaded). `citizens.ts` is the cosmetic
   walker sample, a pure step with its own hash (never fed back to the
   sim): walkers set out at the walker rate, decide at the crowd's tail
   (join it, or turn back under a cloud), and successes walk out of the
@@ -551,7 +568,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   `view: "entering"`; the town camera eases to it (`transition.ts`,
   geometric zoom) while its roof lifts away, then the data center view
   fades in over it (`view: "datacenter"`, the town canvas stops
-  drawing). "Back to town" (`leaving`) fades it out and eases back; the
+  animating and keeps its last frame, seen round the room). "Back to town" (`leaving`) fades it out and eases back; the
   engineer panel closes. The building's floor is the data center view's
   floor colour, so the zoom lands on the same floor.
 - **Layout**: the scene always fills the window; the brand and the system
@@ -562,8 +579,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   description shows its first sentence with "more" (`ui/description.ts`).
   Opening state: missing-index in the town, scripted events off, playing,
   with the hint "The bakery's website is slow. Look inside the data
-  center." A narrow window starts closer in, on the bakery and the data
-  center.
+  center." The camera opens on the story's two places, the bakery (with
+  the plaza) and the data center (`camera.focus`); zooming out shows the
+  whole district.
 
 ## Known issues
 
