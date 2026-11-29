@@ -6,11 +6,16 @@ Every numeric default is stored as `{ "value": <number>, "source": "<URL or shor
 (see the `Sourced` type in `src/index.ts`). A number without a source is a bug.
 
 - `sim.json`: engine defaults (tick rate, hours per billing month).
+- `query-profiles.json`: kinds of database query (primary-key lookup,
+  indexed range, aggregate report, unindexed scan, write transaction), each
+  with the time one query holds one database vCPU. An unindexed scan names
+  the profile it becomes with an index (`indexedAs`).
 - `components/<id>.json`: one component kind's defaults (`ComponentDefaults` in
   `src/index.ts`): `server` (app server), `load-balancer`, `cache`
   (Redis) and `database` (PostgreSQL primary behind PgBouncer). A
-  component whose reads and writes cost differently sets
-  `readServiceTimeMs` and `writeServiceTimeMs` beside `serviceTimeMs`. A
+  data store says what each request type costs as `queries`, queries per
+  request by query profile (`{ "read": { "pk-lookup": 1 } }`), and may
+  limit admission with `poolSize` (PgBouncer's pool). A
   data store states its capabilities for requirement checks:
   `supportsTransactions`, `supportsJoins` (true or false) and
   `consistency` (`"strong"` or `"eventual"`). A setting the player may choose within a range (a cache's
@@ -26,5 +31,15 @@ each override carries a `source` or a `reason`:
 "overrides": { "serviceTimeMs": { "value": 50, "reason": "a 50 ms query" } }
 ```
 
+A database node may say what its service's requests cost, queries per
+request by profile for each type it changes, with a reason, and whether its
+tables have their indexes:
+
+```json
+"queries": { "read": { "counts": { "pk-lookup": 0.6, "unindexed-scan": 0.8 }, "reason": "..." } },
+"indexed": false
+```
+
 `events` (`{ "atSeconds": 40, "node": "app3", "down": true }`) mark nodes down
-or back up during the run.
+or back up during the run; `{ "atSeconds": 90, "node": "db", "indexed": true }`
+adds the index.

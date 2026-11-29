@@ -68,19 +68,21 @@ pnpm --filter @uptown/sim scenario packages/content/scenarios/single-server-melt
 pnpm --filter @uptown/sim scenario packages/content/scenarios/load-balancer-three-servers.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-write-heavy.json
+pnpm --filter @uptown/sim scenario packages/content/scenarios/missing-index.json
 # several files run one after another, e.g. before and after a cache:
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json packages/content/scenarios/database-cascade-cache.json
 ```
 
-| Scenario                      | What it shows                                                                                                                                   |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                                                     |
-| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                                              |
-| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back                               |
-| `database-cascade`            | three groups of app servers saturate because each request waits on a PostgreSQL database whose connection pool is ~97% busy                     |
-| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~21%, nothing fails                                     |
-| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns                         |
-| `database-write-heavy`        | payday deposits swamp one database: writes cost 1.6× a read, its pool fills and it turns requests away, though the same load as reads would fit |
+| Scenario                      | What it shows                                                                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                                                                |
+| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                                                         |
+| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back                                          |
+| `database-cascade`            | three groups of 2 app servers saturate at ~70 req/s because each request waits on a database running heavy aggregate reports (~75% busy, ~50 ms)           |
+| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~7%, nothing fails                                                 |
+| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns                                    |
+| `database-write-heavy`        | payday deposits (a transaction plus a ledger report each) fill one database; the app servers run out of threads, though the same load as lookups would fit |
+| `missing-index`               | the bakery's order history page scans a 550,000-row table without an index and melts the site at 35 req/s; adding the index at 120 s makes it calm         |
 
 Scenario paths are relative to the repo root. (The runner resolves the path
 against the directory you invoked pnpm from, so run it from the root.)
@@ -130,6 +132,10 @@ queue is filling, requests are still waiting and count in neither.
   CDN, queue (the load balancer landed in M1).
   - [x] Cache (Redis): outcome routing by hit rate, fail-open when down,
         before/after scenarios on the database cascade Requirement checks (e.g. transactions).
+  - [x] Database query profiles (lookup, indexed range, report, unindexed
+        scan, write transaction) apart from vCPU parallelism and the
+        PgBouncer pool; an index setting; scenarios back at town scale and a
+        missing-index scenario.
 - **M3. Data center view:** `packages/game` (Vite + React + R3F), sim in a Web
   Worker via Comlink, Zustand, place and wire components, engineer metrics
   panel.
