@@ -214,33 +214,67 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   up), so it is conservative. Across several
   paths, p50 is traffic-weighted over the paths that complete requests and
   p99 is the worst such path's.
-- **Service time by request type**: a component may set
-  `readServiceTimeMs` and `writeServiceTimeMs` beside `serviceTimeMs`,
-  which covers every type without its own (`serviceTimeFor`). A node's S
-  is then the mean over the requests at it this tick, by type:
-  S_mix = Σ_t n_t × S_t / Σ_t n_t, with n_t its carried N plus this tick's
-  arrivals, live and abandoned alike (`mixServiceTimeMs`). S_mix is used
-  wherever S is: capacity c × 1000 / (S_mix + D), ρ, Sakasegawa, the N ↔ ρe
-  mapping and the latency percentiles. Because n counts what is at the
-  node, a backlog of writes keeps S high until it drains, and a shift
-  towards writes lowers capacity at the same total rate. Simplifications:
-  all types share one FIFO queue and see the same wait (a read waits
-  behind writes, as for a shared pool); the mixed service time is treated
-  as exponential with mean S_mix, whereas a mix of two service times is
-  more variable (SCV > 1), so real waits run somewhat longer
-  (Allen–Cunneen would scale Wq by (1 + SCV) / 2); the percentiles use
-  S_mix for every request, so a node reports one latency, not one per
-  type.
+- **Query profiles** (`content/data/query-profiles.json`): what a request
+  costs a data store is the queries it runs, not only its type. A profile
+  (`pk-lookup`, `indexed-range`, `aggregate-report`, `unindexed-scan`,
+  `write-transaction`) is the time one query holds one of the store's
+  parallel servers (a vCPU), sourced from pgbench and the Postgres docs'
+  EXPLAIN ANALYZE timings: a fixed per-query overhead (pk-lookup's ~1 ms)
+  plus execution time per row scanned. A request type runs queries per
+  request by profile (`QueryMix`; counts may be fractions, 0.2 = one
+  request in five), so S_t = Σ_p count_p × S_p. The component sets a
+  default (`ComponentSpec.queries`; the database: a read is one
+  pk-lookup, a write one write-transaction) and a node replaces it per
+  type (`NodeInstance.queries`: what the service using the store asks of
+  it). A type with none takes `serviceTimeMs`. Simplifications: the
+  mapping is per node, because the flow only carries read/write/static,
+  so two services with different queries on one store would need request
+  classes of their own; a profile's cost is fixed, not a function of
+  table size; a request's queries hold one server back to back.
+- **Index setting**: a profile may name the profile it becomes with its
+  index (`indexedAs`: an unindexed-scan becomes an indexed-range).
+  `NodeInstance.indexed` (`setNodeIndexed(sim, id, on)`, scenario events
+  `{"atSeconds", "node", "indexed"}`) runs every such query as its indexed
+  version from the next tick; the carried backlog then drains at the new
+  rate. This is the player's "add an index" later.
+- **Service time by request type**: a node's S is the mean over the
+  requests at it this tick, by type: S_mix = Σ_t n_t × S_t / Σ_t n_t,
+  with S_t from its queries (`serviceTimeFor`) and n_t its carried N plus
+  this tick's arrivals, live and abandoned alike (`mixServiceTimeMs`).
+  S_mix is used wherever S is: capacity c × 1000 / (S_mix + D), ρ,
+  Sakasegawa, the N ↔ ρe mapping and the latency percentiles. Because n
+  counts what is at the node, a backlog of writes keeps S high until it
+  drains, and a shift towards writes lowers capacity at the same total
+  rate. Simplifications: all types share one FIFO queue and see the same
+  wait (a read waits behind writes, as for a shared pool); the mixed
+  service time is treated as exponential with mean S_mix, whereas a mix
+  of two service times is more variable (SCV > 1), so real waits run
+  somewhat longer (Allen–Cunneen would scale Wq by (1 + SCV) / 2); the
+  percentiles use S_mix for every request, so a node reports one
+  latency, not one per type.
 - **Database** (`components/database.json`, PostgreSQL primary behind
-  PgBouncer): its concurrency is the connection pool (PgBouncer's
-  `default_pool_size`, 20), not threads: at most that many queries run at
-  once, however many threads its callers have, and the rest wait in the
-  pooler's queue (`max_client_conn` − pool) up to `query_wait_timeout`;
-  beyond that queue a client is refused at once. Read and write times are
-  derived by Little's law from pgbench select-only and TPC-B throughput on
-  one instance, so the pool's derived capacity is the measured rate. It
-  works as a cache-aside downstream: on a miss the app's thread is held
-  and the database does the work.
+  PgBouncer on an RDS db.m5.large): per-query time is kept apart from
+  parallelism and admission. Its servers are its 2 vCPUs
+  (`concurrencyPerInstance`): at most that many queries make progress at
+  once, however many threads its callers have. PgBouncer's pool
+  (`poolSize`, `default_pool_size` 20) is an admission limit:
+  c = instances × min(parallelism, pool) (`serversOf`), so a pool below
+  the vCPUs leaves them idle and a bigger one adds nothing. The rest wait,
+  up to `max_client_conn` (100) − 2 running = 98, inside Postgres for a
+  vCPU or in PgBouncer for a connection; the flow model gives both the
+  same FIFO wait, so the pool only caps c. Beyond that a client is
+  refused at once; `query_wait_timeout` (120 s) bounds the wait.
+  Calibration: S_p = 2 × 1000 / the pgbench rate, so a pk-lookup takes
+  ~1.02 ms at idle and the derived capacity is the measured 1,969
+  lookups/s (1,249 TPC-B transactions/s at 1.6 ms). Heavy profiles make
+  it the bottleneck at town scale (tens of req/s): an unindexed scan of
+  550,000 rows is ~100 ms. It works as a cache-aside downstream: on a miss
+  the app's thread is held and the database does the work. At town scale
+  its clients are the app servers' few threads, so it slows down long
+  before it refuses anyone, and the failures show where the threads run
+  out. Simplifications: I/O concurrency is not modeled apart from the
+  vCPUs (the profiles assume cached data), nor is the contention overhead
+  of a pool much larger than the cores.
 - **Requirement checks** (`requirements.ts`): the one kind of rule-based
   check allowed (principle 2). A data store states `supportsTransactions`,
   `supportsJoins` and `consistency` ("strong" | "eventual") in its
@@ -258,11 +292,14 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - **Scenarios** (`packages/content/scenarios/*.json`): nodes name a
   component from `packages/content`; a node may override its component's
   numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`;
-  also `readServiceTimeMs`, `writeServiceTimeMs`)
+  also `poolSize`)
   until a real component exists, and every override needs a `source` or
   `reason`. A node may set its own `hitRate` the same way
-  (`{"value": 0.9, "reason": "..."}`). Edges take `filter`, `mode` and `weight`; `events` mark nodes
-  down or up at a time.
+  (`{"value": 0.9, "reason": "..."}`), its `queries`
+  (`{"read": {"counts": {"pk-lookup": 0.6, "unindexed-scan": 0.8},
+  "reason": "..."}}`) and `indexed`. Edges take `filter`, `mode` and
+  `weight`; `events` mark nodes down or up, or add or drop their indexes,
+  at a time.
 
 ## Known issues
 

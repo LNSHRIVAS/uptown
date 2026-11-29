@@ -1,7 +1,69 @@
 // Turns sourced content defaults into the plain numbers the engine uses.
 
-import type { ComponentDefaults } from "@uptown/content";
-import type { Capabilities, ComponentSpec, Consistency } from "./types";
+import {
+  queryProfileDefaults,
+  type ComponentDefaults,
+  type QueryCounts,
+} from "@uptown/content";
+import {
+  REQUEST_TYPES,
+  type Capabilities,
+  type ComponentSpec,
+  type Consistency,
+  type QueryMix,
+  type QueryProfile,
+} from "./types";
+
+/** Thrown when content names a query profile that does not exist. */
+export class ContentError extends Error {
+  override name = "ContentError";
+}
+
+/**
+ * Builds a QueryProfile from query-profiles.json by id, with its indexed
+ * version (indexedAs) resolved. Throws ContentError for an unknown id.
+ */
+export function queryProfileFromContent(id: string): QueryProfile {
+  const defaults = queryProfileDefaults[id];
+  if (defaults === undefined) {
+    throw new ContentError(
+      `Unknown query profile "${id}"; expected one of ${Object.keys(queryProfileDefaults).join(", ")}`,
+    );
+  }
+  const indexedAs = defaults.indexedAs?.value;
+  return Object.freeze({
+    id: defaults.id,
+    name: defaults.name,
+    serviceTimeMs: defaults.serviceTimeMs.value,
+    ...(indexedAs === undefined
+      ? {}
+      : { indexed: queryProfileFromContent(indexedAs) }),
+  });
+}
+
+/**
+ * Turns queries per request by profile id ({ "read": { "pk-lookup": 1 } })
+ * into a QueryMix of resolved profiles. Throws ContentError for an unknown
+ * profile or request type.
+ */
+export function queryMixFromContent(counts: QueryCounts): QueryMix {
+  const mix: Partial<
+    Record<string, readonly { profile: QueryProfile; count: number }[]>
+  > = {};
+  for (const [type, byProfile] of Object.entries(counts)) {
+    if (!(REQUEST_TYPES as readonly string[]).includes(type)) {
+      throw new ContentError(
+        `Unknown request type "${type}" in queries; expected one of ${REQUEST_TYPES.join(", ")}`,
+      );
+    }
+    mix[type] = Object.freeze(
+      Object.entries(byProfile ?? {}).map(([id, count]) =>
+        Object.freeze({ profile: queryProfileFromContent(id), count }),
+      ),
+    );
+  }
+  return Object.freeze(mix) as QueryMix;
+}
 
 /** Builds a ComponentSpec from a component's sourced defaults in @uptown/content. */
 export function componentSpecFromContent(
@@ -11,12 +73,12 @@ export function componentSpecFromContent(
     id: defaults.id,
     name: defaults.name,
     serviceTimeMs: defaults.serviceTimeMs.value,
-    ...(defaults.readServiceTimeMs === undefined
+    ...(defaults.queries === undefined
       ? {}
-      : { readServiceTimeMs: defaults.readServiceTimeMs.value }),
-    ...(defaults.writeServiceTimeMs === undefined
+      : { queries: queryMixFromContent(defaults.queries.value) }),
+    ...(defaults.poolSize === undefined
       ? {}
-      : { writeServiceTimeMs: defaults.writeServiceTimeMs.value }),
+      : { poolSize: defaults.poolSize.value }),
     ...capabilitiesOf(defaults),
     concurrencyPerInstance: defaults.concurrencyPerInstance.value,
     costPerInstanceHour: defaults.costPerInstanceHour.value,

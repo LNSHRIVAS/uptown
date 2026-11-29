@@ -5,6 +5,8 @@ import {
   EDGE_MODES,
   REQUEST_TYPES,
   type EdgeFilter,
+  type QueryCount,
+  type RequestType,
   type Topology,
 } from "./types";
 
@@ -21,6 +23,39 @@ function isNonNegativeFinite(x: number): boolean {
 
 function isShare(x: number): boolean {
   return Number.isFinite(x) && x >= 0 && x <= 1;
+}
+
+/**
+ * One request type's queries: finite counts ≥ 0 of profiles (and their
+ * indexed versions) with positive times, taking some time in all.
+ */
+function validateQueries(
+  where: string,
+  type: RequestType,
+  queries: readonly QueryCount[],
+): void {
+  let totalMs = 0;
+  for (const { profile, count } of queries) {
+    if (!isNonNegativeFinite(count)) {
+      throw new TopologyError(
+        `${where} must run a finite count ≥ 0 of "${profile.id}" queries per ${type}, got ${count}`,
+      );
+    }
+    for (const p of [profile, profile.indexed]) {
+      if (p === undefined) continue;
+      if (!Number.isFinite(p.serviceTimeMs) || p.serviceTimeMs <= 0) {
+        throw new TopologyError(
+          `${where}: query profile "${p.id}" must have a positive, finite serviceTimeMs, got ${p.serviceTimeMs}`,
+        );
+      }
+    }
+    totalMs += count * profile.serviceTimeMs;
+  }
+  if (!(totalMs > 0)) {
+    throw new TopologyError(
+      `${where}: a ${type} must run some queries (counts that take time), got none`,
+    );
+  }
 }
 
 /**
@@ -70,12 +105,25 @@ export function validateTopology(topology: Topology): void {
         `Spec "${spec.id}" (node "${node.id}") must have a positive, finite serviceTimeMs, got ${spec.serviceTimeMs}`,
       );
     }
-    for (const field of ["readServiceTimeMs", "writeServiceTimeMs"] as const) {
-      const value = spec[field];
-      if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
-        throw new TopologyError(
-          `Spec "${spec.id}" (node "${node.id}") must have a positive, finite ${field}, got ${value}`,
-        );
+    if (
+      spec.poolSize !== undefined &&
+      !(Number.isInteger(spec.poolSize) && spec.poolSize >= 1)
+    ) {
+      throw new TopologyError(
+        `Spec "${spec.id}" (node "${node.id}") must have a positive whole-number poolSize, got ${spec.poolSize}`,
+      );
+    }
+    if (node.indexed !== undefined && typeof node.indexed !== "boolean") {
+      throw new TopologyError(
+        `Node "${node.id}" has an indexed flag that is not true or false: ${String(node.indexed)}`,
+      );
+    }
+    for (const type of REQUEST_TYPES) {
+      for (const [where, queries] of [
+        [`Spec "${spec.id}" (node "${node.id}")`, spec.queries?.[type]],
+        [`Node "${node.id}"`, node.queries?.[type]],
+      ] as const) {
+        if (queries !== undefined) validateQueries(where, type, queries);
       }
     }
     if (

@@ -22,7 +22,7 @@ import {
 } from "./types";
 import { createRng } from "./rng";
 import { serveQueue } from "./queue";
-import { mixServiceTimeMs } from "./service";
+import { mixServiceTimeMs, serversOf } from "./service";
 import { callShares, carries, routeServed } from "./routing";
 import { TopologyError } from "./topology";
 
@@ -80,14 +80,41 @@ export function isDown(node: NodeInstance): boolean {
  * on its next tick. A node with 0 instances stays down either way.
  */
 export function setNodeDown(sim: Sim, nodeId: string, down: boolean): Sim {
+  return patchNode(sim, nodeId, { down }, "mark", "down");
+}
+
+/**
+ * Adds (or drops) the indexes a node's queries need, from the next tick on:
+ * the player's "add an index". Every query profile with an indexed version
+ * then runs as that one (NodeInstance.indexed). Returns a new Sim; the old
+ * one is unchanged. The queue state carries over, so a backlog built up
+ * without the index drains at the new, faster rate.
+ */
+export function setNodeIndexed(
+  sim: Sim,
+  nodeId: string,
+  indexed: boolean,
+): Sim {
+  return patchNode(sim, nodeId, { indexed }, "index", "");
+}
+
+function patchNode(
+  sim: Sim,
+  nodeId: string,
+  patch: Pick<NodeInstance, "down" | "indexed">,
+  verb: string,
+  suffix: string,
+): Sim {
   if (!sim.topology.nodes.some((n) => n.id === nodeId)) {
-    throw new TopologyError(`Cannot mark unknown node "${nodeId}" down`);
+    throw new TopologyError(
+      `Cannot ${verb} unknown node "${nodeId}"${suffix === "" ? "" : ` ${suffix}`}`,
+    );
   }
   const topology: Topology = Object.freeze({
     ...sim.topology,
     nodes: Object.freeze(
       sim.topology.nodes.map((n) =>
-        n.id === nodeId ? Object.freeze({ ...n, down }) : n,
+        n.id === nodeId ? Object.freeze({ ...n, ...patch }) : n,
       ),
     ),
   });
@@ -624,12 +651,12 @@ function serveNode(
   // and abandoned alike): a write-heavy backlog keeps it high until it
   // drains. See mixServiceTimeMs.
   const serviceTimeMs = mixServiceTimeMs(
-    spec,
+    node,
     mapMix((t) => live[t] + gone[t]),
   );
   const q = serveQueue({
     arrivalRate,
-    servers: instances * spec.concurrencyPerInstance,
+    servers: serversOf(node),
     serviceTimeMs,
     downstreamMs,
     queueCapacity: spec.queueCapacity,

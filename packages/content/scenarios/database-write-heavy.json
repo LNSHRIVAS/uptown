@@ -1,6 +1,6 @@
 {
-  "name": "Payday: writes swamp one database",
-  "description": "Payday at the town bank. Two groups of 80 app servers (2,400 req/s alone) call one PostgreSQL database behind PgBouncer's 20-connection pool. Browsing stays at 500 reads/s, which take a quarter of the pool (a read 10.2 ms). Deposits ramp from 100 to 1,200 writes/s, and a write (a TPC-B-like transaction) takes 16 ms, so as the mix shifts towards writes the database's service time rises from ~11.2 ms to ~14.3 ms and its pool fills: past ~90 s it is saturated, ~80 requests wait in PgBouncer and the rest are turned away at once, about 317 req/s at the peak, while the app servers stay below 95% busy and the balancer idles. The write path is the bottleneck: the same 1,700 req/s as reads alone would keep the pool at 87%. Reads fail too, because they wait for the same connections.",
+  "name": "Payday: deposits swamp one database",
+  "description": "Payday at the town bank. Two groups of 5 app servers (150 req/s alone) call one PostgreSQL database (2 vCPUs behind PgBouncer's 20-connection pool). Browsing stays at 20 balance lookups a second (1 ms each). Deposits ramp from 5 to 100 a second, and each deposit is a write transaction plus an aggregate over the ledger to refresh the branch totals, ~20.5 ms of vCPU time. As the mix shifts to deposits the database's service time rises from ~5 ms to ~17 ms and it fills: by ~105 s it is ~88% busy and answers in tens of milliseconds, so every app thread is held for 200 ms plus that wait; the app servers saturate at ~104 req/s while up to 120 are offered, the backlog builds in their queues, and by ~175 s they are full and requests are turned away there. At town scale the database itself never refuses a client: the app servers have only 30 threads, far below PgBouncer's 100 client connections, so the failures show where the threads run out. The write path is the bottleneck: the same 120 req/s as balance lookups alone keeps the database ~6% busy. Browsing fails too, because it waits behind the deposits for the same vCPUs.",
   "seed": 1,
   "durationSeconds": 180,
   "nodes": [
@@ -11,16 +11,25 @@
     {
       "id": "app1",
       "component": "server",
-      "instances": 80
+      "instances": 5
     },
     {
       "id": "app2",
       "component": "server",
-      "instances": 80
+      "instances": 5
     },
     {
       "id": "db",
-      "component": "database"
+      "component": "database",
+      "queries": {
+        "write": {
+          "counts": {
+            "write-transaction": 1,
+            "aggregate-report": 1
+          },
+          "reason": "A deposit is one small write transaction (pgbench's TPC-B-like: update the balances, insert the history row) and then refreshes the branch's totals on the teller screen with an aggregate over the 100,000-row ledger (one aggregate-report), synchronously inside the request: 1.6 + 18.9 ≈ 20.5 ms (query-profiles.json). Reads (browsing balances) are the database's default, one primary-key lookup."
+        }
+      }
     }
   ],
   "edges": [
@@ -47,12 +56,12 @@
       "to": "lb",
       "rate": {
         "kind": "constant",
-        "rps": 500
+        "rps": 20
       },
       "mix": {
         "read": 100
       },
-      "source": "Browsing: a steady read load that takes a quarter of the database's pool, 500 × 10.2 ms / 20 connections ≈ 26% (components/database.json)."
+      "source": "Browsing: a steady 20 balance lookups per second, ~1% of the database's 2 vCPUs (20 × 1.02 ms / 2,000 ms, query-profiles.json and components/database.json)."
     },
     {
       "id": "deposits",
@@ -62,22 +71,22 @@
         "points": [
           {
             "atSeconds": 0,
-            "rps": 100
+            "rps": 5
           },
           {
             "atSeconds": 120,
-            "rps": 1200
+            "rps": 100
           },
           {
             "atSeconds": 180,
-            "rps": 1200
+            "rps": 100
           }
         ]
       },
       "mix": {
         "write": 100
       },
-      "source": "Deposits: payday writes ramp from 100 to 1,200 writes/s over two minutes, past the ~930 writes/s the pool can commit next to the browsing reads ((20,000 − 500 × 10.2) / 16 ms), and below the 1,249 writes/s it commits with no reads at all (components/database.json)."
+      "source": "Deposits: payday writes ramp from 5 to 100 a second over two minutes. With the browsing reads the database's 2 vCPUs can commit about (2,000 − 20 × 1.02) / 20.5 ≈ 97 deposits a second at full utilization, and less in practice, because the app servers' threads wait on the database as it fills; the 150 req/s the app servers carry alone (2 × 5 × 15 req/s, components/server.json) is never the limit."
     }
   ]
 }

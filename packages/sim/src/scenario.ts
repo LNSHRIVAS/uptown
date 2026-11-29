@@ -3,15 +3,23 @@
 
 import { componentDefaults, type ComponentDefaults } from "@uptown/content";
 import { clientTraffic, validateClients, type Client } from "./clients";
-import { componentSpecFromContent } from "./content";
-import { createSim, setNodeDown, step } from "./engine";
+import {
+  componentSpecFromContent,
+  ContentError,
+  queryProfileFromContent,
+} from "./content";
+import { createSim, setNodeDown, setNodeIndexed, step } from "./engine";
 import { validateTopology } from "./topology";
-import type {
-  ComponentSpec,
-  Edge,
-  NodeInstance,
-  Snapshot,
-  Topology,
+import {
+  REQUEST_TYPES,
+  type ComponentSpec,
+  type Edge,
+  type NodeInstance,
+  type QueryCount,
+  type QueryMix,
+  type RequestType,
+  type Snapshot,
+  type Topology,
 } from "./types";
 
 /** A scenario ready to run. */
@@ -27,20 +35,24 @@ export interface Scenario {
   readonly events: readonly ScenarioEvent[];
 }
 
-/** A node going down, or coming back up, at a moment in the run. */
-export interface ScenarioEvent {
+/**
+ * A change to a node at a moment in the run: it goes down or comes back up
+ * (`down`), or its indexes are added or dropped (`indexed`).
+ */
+export type ScenarioEvent = {
   /** Simulated time it happens, in seconds: from the first tick starting then. */
   readonly atSeconds: number;
   readonly node: string;
-  readonly down: boolean;
-}
+} & (
+  | { readonly down: boolean; readonly indexed?: undefined }
+  | { readonly indexed: boolean; readonly down?: undefined }
+);
 
 /** The component numbers a scenario node may override (see parseScenario). */
 const OVERRIDABLE = [
   "serviceTimeMs",
-  "readServiceTimeMs",
-  "writeServiceTimeMs",
   "concurrencyPerInstance",
+  "poolSize",
   "costPerInstanceHour",
   "queueCapacity",
   "timeoutMs",
@@ -61,10 +73,14 @@ const components: Readonly<Record<string, ComponentDefaults>> =
  * ("overrides": { "serviceTimeMs": { "value": 50, "reason": "..." } }) until
  * a real component for it exists; each override must say why, with a
  * "source" or a "reason". A node may set its own hit rate the same way
- * ("hitRate": { "value": 0.9, "reason": "..." }). Edges may carry a routing "weight", nodes a
- * "down" flag, and "events" mark nodes down or up during the run. Throws
- * ScenarioError (or the topology/client error) with
- * what to fix.
+ * ("hitRate": { "value": 0.9, "reason": "..." }). A database node may say
+ * what its service's requests cost, queries per request by profile for each
+ * type it changes ("queries": { "read": { "counts": { "pk-lookup": 0.6,
+ * "unindexed-scan": 0.8 }, "reason": "..." } }), and whether its tables
+ * have their indexes ("indexed": true). Edges may carry a routing "weight",
+ * nodes a "down" flag, and "events" mark nodes down or up, or add or drop
+ * their indexes, during the run. Throws ScenarioError (or the
+ * topology/client error) with what to fix.
  */
 export function parseScenario(json: unknown): Scenario {
   const root = record(json, "scenario");
@@ -79,6 +95,8 @@ export function parseScenario(json: unknown): Scenario {
     }
     const down = n["down"];
     const hitRate = n["hitRate"];
+    const queries = n["queries"];
+    const indexed = n["indexed"];
     return {
       id: string(n["id"], `nodes[${i}].id`),
       spec: withOverrides(
@@ -93,6 +111,12 @@ export function parseScenario(json: unknown): Scenario {
       ...(hitRate === undefined
         ? {}
         : { hitRate: explained(hitRate, `nodes[${i}].hitRate`) }),
+      ...(queries === undefined
+        ? {}
+        : { queries: queryMix(queries, `nodes[${i}].queries`) }),
+      ...(indexed === undefined
+        ? {}
+        : { indexed: boolean(indexed, `nodes[${i}].indexed`) }),
     };
   });
   const edges = array(root["edges"] ?? [], "edges").map((raw, i): Edge => {
@@ -136,11 +160,21 @@ export function parseScenario(json: unknown): Scenario {
           `events[${i}].atSeconds must be a time ≥ 0, got ${atSeconds}`,
         );
       }
-      return {
-        atSeconds,
-        node: string(e["node"], `events[${i}].node`),
-        down: boolean(e["down"], `events[${i}].down`),
-      };
+      const node = string(e["node"], `events[${i}].node`);
+      const hasDown = e["down"] !== undefined;
+      const hasIndexed = e["indexed"] !== undefined;
+      if (hasDown === hasIndexed) {
+        throw new ScenarioError(
+          `events[${i}] must set exactly one of "down" and "indexed"`,
+        );
+      }
+      return hasDown
+        ? { atSeconds, node, down: boolean(e["down"], `events[${i}].down`) }
+        : {
+            atSeconds,
+            node,
+            indexed: boolean(e["indexed"], `events[${i}].indexed`),
+          };
     })
     .sort((a, b) => a.atSeconds - b.atSeconds);
 
@@ -204,6 +238,49 @@ function withOverrides(
 }
 
 /**
+ * Reads a node's queries per request: for each request type it names,
+ * { "counts": { "<profile id>": number, ... }, "source" | "reason": string }.
+ * The profiles come from @uptown/content, so their times are sourced there;
+ * the counts are the scenario's own numbers and must say why.
+ */
+function queryMix(raw: unknown, path: string): QueryMix {
+  const byType = record(raw, path);
+  const mix: Partial<Record<RequestType, readonly QueryCount[]>> = {};
+  for (const [type, value] of Object.entries(byType)) {
+    const at = `${path}.${type}`;
+    const t = REQUEST_TYPES.find((r) => r === type);
+    if (t === undefined) {
+      throw new ScenarioError(
+        `${at} is not a request type; expected one of ${REQUEST_TYPES.join(", ")}`,
+      );
+    }
+    const o = record(value, at);
+    const why = o["source"] ?? o["reason"];
+    if (typeof why !== "string" || why.trim() === "") {
+      throw new ScenarioError(
+        `${at} needs a "source" or "reason" saying where its counts come from`,
+      );
+    }
+    mix[t] = Object.entries(record(o["counts"], `${at}.counts`)).map(
+      ([id, count]) => {
+        try {
+          return {
+            profile: queryProfileFromContent(id),
+            count: number(count, `${at}.counts.${id}`),
+          };
+        } catch (error) {
+          if (error instanceof ContentError) {
+            throw new ScenarioError(`${at}.counts: ${error.message}`);
+          }
+          throw error;
+        }
+      },
+    );
+  }
+  return mix;
+}
+
+/**
  * Reads a number a scenario sets itself, { "value": number, "source" |
  * "reason": string }, and returns the value: no number goes unexplained.
  */
@@ -236,7 +313,10 @@ export function runScenario(
     for (; next < scenario.events.length; next++) {
       const event = scenario.events[next]!;
       if (event.atSeconds > t) break;
-      sim = setNodeDown(sim, event.node, event.down);
+      sim =
+        event.down === undefined
+          ? setNodeIndexed(sim, event.node, event.indexed)
+          : setNodeDown(sim, event.node, event.down);
     }
     const result = step(sim, clientTraffic(scenario.clients, t));
     sim = result.sim;
