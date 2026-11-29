@@ -418,7 +418,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   `reason`. A node may set its own `hitRate` the same way
   (`{"value": 0.9, "reason": "..."}`), its `queries`
   (`{"read": {"counts": {"pk-lookup": 0.6, "unindexed-scan": 0.8},
-  "reason": "..."}}`), `indexed` and `dropStaleRequests`. Edges take `filter`, `mode` and
+  "reason": "..."}}`), `indexed` and `dropStaleRequests`, and a
+  `position` for the data center view (`{"x": 2, "y": 1}`, grid cells,
+  which the sim ignores). Edges take `filter`, `mode` and
   `weight`; `events` mark nodes down or up, or add or drop their indexes,
   at a time. The CLI adds job columns (jobs/s, backlog, age s) when a
   scenario has an async edge or a broker.
@@ -450,6 +452,20 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   the game imports the engine's files (`@uptown/sim/*`, `sim/src`). The
   Zustand store holds frames as received and computes nothing from them.
 - Latency may be `null` (no data): the UI shows `—`.
+- **Data center view** (`src/scene/`): an orthographic isometric camera
+  (pan and zoom, no rotation, clamped to the floor) over the loaded
+  scenario. Each scenario's wiring reaches the page as
+  `ScenarioInfo.map` (nodes with their component kind and optional
+  position, edges with mode and filter, the clients' entry nodes); the
+  instances and `offline` state come from each frame's `nodes`.
+  `layout.ts` is the pure mapping, unit tested: a node's scenario
+  `"position"` ({x, y} in grid cells, x downstream, y the next row) when
+  it has one, else columns by longest path from the entries with data
+  stores that call nothing in the last column and rows ordered by their
+  callers' rows; cables run along the floor with one turn between
+  columns; instances are units side by side or stacked, up to
+  `maxUnitsShown`, then a "×N" badge. Every colour, size and timing is in
+  `theme.ts`, so an art pass touches one file.
 
 ## Known issues
 
@@ -491,5 +507,6 @@ see latency when nothing succeeds.)
 
 ## Current milestone
 
-Milestone 3: data center view. `packages/game` has the worker, controls and
-a text readout; no 3D yet beyond an empty canvas. See README roadmap.
+Milestone 3: data center view. `packages/game` has the worker, controls, a
+text readout and the isometric data center (blocks, cables, down state);
+no live metrics on it yet. See README roadmap.
