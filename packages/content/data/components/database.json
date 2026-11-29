@@ -47,5 +47,28 @@
   "consistency": {
     "value": "strong",
     "source": "One primary serves every read and write. Under Postgres' default isolation level, Read Committed, a SELECT \"sees only data committed before the query began\" (PostgreSQL docs, Transaction Isolation, https://www.postgresql.org/docs/current/transaction-iso.html), so a read sees every write committed before it. Asynchronous read replicas would be eventual; they are not modeled."
+  },
+  "sizes": {
+    "small": {
+      "name": "db.m5.large",
+      "concurrencyPerInstance": 2,
+      "costPerInstanceHour": 0.178,
+      "queueCapacity": 98,
+      "source": "The component's defaults: db.m5.large, 2 vCPUs, $130/month (see concurrencyPerInstance, costPerInstanceHour and queueCapacity)."
+    },
+    "medium": {
+      "name": "db.m5.xlarge",
+      "concurrencyPerInstance": 4,
+      "costPerInstanceHour": 0.356,
+      "queueCapacity": 96,
+      "source": "db.m5.xlarge: \"vCPU: 4\", \"Memory: 16 GiB\"; Amazon RDS for PostgreSQL on demand, US East (N. Virginia), compute only, as listed by Bytebase's RDS price tracker (AWS price list: https://aws.amazon.com/rds/postgresql/pricing/): $260/month (https://www.bytebase.com/dbcost/rds/instance/db.m5.xlarge.md), ÷ 730 h ≈ $0.356/h. One query per vCPU, as for db.m5.large; PgBouncer's pool of 20 is still above the vCPUs. Waiting room: max_client_conn 100 − 4 running = 96."
+    },
+    "large": {
+      "name": "db.m5.2xlarge",
+      "concurrencyPerInstance": 8,
+      "costPerInstanceHour": 0.712,
+      "queueCapacity": 92,
+      "source": "db.m5.2xlarge: \"vCPU: 8\", \"Memory: 32 GiB\"; Amazon RDS for PostgreSQL on demand, US East (N. Virginia), compute only, as listed by Bytebase's RDS price tracker (AWS price list: https://aws.amazon.com/rds/postgresql/pricing/): $520/month (https://www.bytebase.com/dbcost/rds/instance/db.m5.2xlarge.md), ÷ 730 h ≈ $0.712/h. One query per vCPU; PgBouncer's pool of 20 is still above the vCPUs. Waiting room: max_client_conn 100 − 8 running = 92."
+    }
   }
 }

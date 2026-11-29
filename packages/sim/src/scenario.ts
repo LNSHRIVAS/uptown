@@ -1,7 +1,12 @@
 // Scenarios: a topology, its clients and how long to run, loaded from plain
 // JSON (already parsed). Pure: the CLI does the file reading and printing.
 
-import { componentDefaults, type ComponentDefaults } from "@uptown/content";
+import {
+  componentDefaults,
+  SIZE_IDS,
+  type ComponentDefaults,
+  type SizeId,
+} from "@uptown/content";
 import { clientTraffic, validateClients, type Client } from "./clients";
 import {
   componentSpecFromContent,
@@ -39,6 +44,8 @@ export interface Scenario {
    * node id. Presentation only: the simulation never reads it.
    */
   readonly positions: Readonly<Record<string, GridPosition>>;
+  /** The size each node runs at, by node id ("small" when it names none). */
+  readonly sizes: Readonly<Record<string, SizeId>>;
 }
 
 /**
@@ -95,6 +102,8 @@ const components: Readonly<Record<string, ComponentDefaults>> =
  * "unindexed-scan": 0.8 }, "reason": "..." } }), and whether its tables
  * have their indexes ("indexed": true), and a server node whether it drops
  * stale requests ("dropStaleRequests": true, the player's rack-timeout).
+ * A node may pick one of its component's sizes ("size": "medium"), which
+ * sets its servers per instance and price from the content.
  * A node may say where the data center view draws it ("position":
  * { "x": 0, "y": 1 }, grid cells), which the simulation ignores.
  * Edges may carry a routing "weight",
@@ -118,8 +127,9 @@ export function parseScenario(json: unknown): Scenario {
     const queries = n["queries"];
     const indexed = n["indexed"];
     const dropStale = n["dropStaleRequests"];
+    const size = sizeOf(n["size"], defaults, `nodes[${i}].size`);
     const spec = withOverrides(
-      componentSpecFromContent(defaults),
+      componentSpecFromContent(defaults, size),
       n["overrides"],
       `nodes[${i}].overrides`,
     );
@@ -155,6 +165,12 @@ export function parseScenario(json: unknown): Scenario {
     const position = (raw as Record<string, unknown>)["position"];
     if (position === undefined) return;
     positions[nodes[i]!.id] = gridPosition(position, `nodes[${i}].position`);
+  });
+  const sizes: Record<string, SizeId> = {};
+  array(root["nodes"], "nodes").forEach((raw, i) => {
+    const n = raw as Record<string, unknown>;
+    const defaults = components[n["component"] as string]!;
+    sizes[nodes[i]!.id] = sizeOf(n["size"], defaults, `nodes[${i}].size`);
   });
   const edges = array(root["edges"] ?? [], "edges").map((raw, i): Edge => {
     const e = record(raw, `edges[${i}]`);
@@ -246,7 +262,30 @@ export function parseScenario(json: unknown): Scenario {
     clients,
     events,
     positions,
+    sizes,
   };
+}
+
+/** Reads a node's "size" ("small", "medium", "large"); absent is small. */
+function sizeOf(
+  raw: unknown,
+  defaults: ComponentDefaults,
+  path: string,
+): SizeId {
+  if (raw === undefined) return "small";
+  const name = string(raw, path);
+  const size = SIZE_IDS.find((s) => s === name);
+  if (size === undefined) {
+    throw new ScenarioError(
+      `${path} "${name}" is not a size; expected one of ${SIZE_IDS.join(", ")}`,
+    );
+  }
+  if (size !== "small" && defaults.sizes?.[size] === undefined) {
+    throw new ScenarioError(
+      `${path}: ${defaults.name} comes in one size, so it cannot be "${size}"`,
+    );
+  }
+  return size;
 }
 
 /** Reads a node's { "x": number, "y": number } grid position. */

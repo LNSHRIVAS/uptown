@@ -145,6 +145,28 @@ export interface ComponentDefaults {
   readonly supportsTransactions?: Sourced<boolean>;
   readonly supportsJoins?: Sourced<boolean>;
   readonly consistency?: Sourced<string>;
+  /**
+   * The sizes the player can pick for one instance (a bigger dyno, a bigger
+   * database instance), each with its own servers and price and a source.
+   * "small" is the component's defaults. Absent: one size (a managed
+   * service that scales itself).
+   */
+  readonly sizes?: Readonly<Record<SizeId, ComponentSize>>;
+}
+
+/** The sizes a component can come in. */
+export type SizeId = "small" | "medium" | "large";
+export const SIZE_IDS: readonly SizeId[] = ["small", "medium", "large"];
+
+/** One size of a component: what changes with it, with its source. */
+export interface ComponentSize {
+  /** The product's name for it, e.g. "Standard-2X" or "db.m5.xlarge". */
+  readonly name: string;
+  readonly concurrencyPerInstance: number;
+  readonly costPerInstanceHour: number;
+  /** Absent: the component's queueCapacity. */
+  readonly queueCapacity?: number;
+  readonly source: Source;
 }
 
 /** Queries per request by query profile id, for each request type that has them. */

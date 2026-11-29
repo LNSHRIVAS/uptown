@@ -8,7 +8,7 @@ describe("every component in @uptown/content", () => {
   it("cites a source for every default", () => {
     for (const [id, component] of Object.entries(componentDefaults)) {
       for (const [key, field] of Object.entries(component)) {
-        if (typeof field !== "object") continue;
+        if (typeof field !== "object" || key === "sizes") continue;
         // Plain values; a data store's queries are counts by profile, a
         // server's per-type times a map, a CDN's cached types a list.
         expect(
