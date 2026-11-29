@@ -4,6 +4,7 @@ import {
   queryProfileDefaults,
   type ComponentDefaults,
   type QueryCounts,
+  type SizeId,
 } from "@uptown/content";
 import {
   REQUEST_TYPES,
@@ -66,10 +67,38 @@ export function queryMixFromContent(counts: QueryCounts): QueryMix {
   return Object.freeze(mix) as QueryMix;
 }
 
-/** Builds a ComponentSpec from a component's sourced defaults in @uptown/content. */
+/**
+ * Builds a ComponentSpec from a component's sourced defaults in
+ * @uptown/content, at one of its sizes (default small, the component's own
+ * defaults): a size sets the servers per instance, the price and, if it
+ * says so, the waiting room. Throws ContentError for a size the component
+ * does not come in.
+ */
 export function componentSpecFromContent(
   defaults: ComponentDefaults,
+  size: SizeId = "small",
 ): ComponentSpec {
+  const spec = baseSpec(defaults);
+  if (size === "small" && defaults.sizes === undefined) return spec;
+  const chosen = defaults.sizes?.[size];
+  if (chosen === undefined) {
+    throw new ContentError(
+      `Component "${defaults.id}" does not come in size "${size}"${
+        defaults.sizes === undefined
+          ? " (it has one size)"
+          : `; expected one of ${Object.keys(defaults.sizes).join(", ")}`
+      }`,
+    );
+  }
+  return Object.freeze({
+    ...spec,
+    concurrencyPerInstance: chosen.concurrencyPerInstance,
+    costPerInstanceHour: chosen.costPerInstanceHour,
+    queueCapacity: chosen.queueCapacity ?? spec.queueCapacity,
+  });
+}
+
+function baseSpec(defaults: ComponentDefaults): ComponentSpec {
   return Object.freeze({
     id: defaults.id,
     name: defaults.name,

@@ -1,6 +1,7 @@
 {
   "name": "Missing index: the order history page melts the database",
   "description": "The bakery's order site: an AWS Application Load Balancer in front of 4 app servers (60 req/s alone), which call one PostgreSQL database (2 vCPUs behind PgBouncer's 20-connection pool) on every request. 40% of reads open a customer's order history, which filters orders by customer_id twice (the page and its count), and orders has no index on customer_id: each is a full scan of the 550,000-row table, ~100 ms of vCPU time. At 15 req/s the database is already ~55% busy and a page takes ~300 ms. As traffic ramps to 35 req/s the scans would need ~120% of the 2 vCPUs: the database answers in ~270 ms, every app thread is held ~470 ms, the app servers top out at ~25 req/s, their queues fill by ~100 s and over a quarter of the requests are turned away there. At 120 s the index is added (the event): the scans become index range scans of ~1.5 ms, the database drops to ~3% busy, the app servers drain their backlog in ~20 s and then serve all 35 req/s in ~205 ms with nothing failing. Same traffic, same servers: one index is the difference.",
+  "service": "bakery-orders",
   "seed": 1,
   "durationSeconds": 240,
   "nodes": [

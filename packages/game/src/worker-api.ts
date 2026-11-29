@@ -57,6 +57,8 @@ export interface ScenarioInfo {
   readonly eventCount: number;
   /** What the data center view draws: the scenario's wiring, fixed per scenario. */
   readonly map: DataCenterMap;
+  /** For a design: how many designs were loaded before it (each edit is a new one). */
+  readonly revision?: number;
 }
 
 /** A node as the data center view places it. */
@@ -179,6 +181,145 @@ export interface WorkerFrame {
   readonly history: readonly HistorySample[];
 }
 
+/** The sizes a component can come in (content's SizeId). */
+export type Size = "small" | "medium" | "large";
+export const SIZES: readonly Size[] = ["small", "medium", "large"];
+
+/** The scenario id a running design takes in frames. */
+export const DESIGN_SCENARIO_ID = "design";
+
+/** The id the door takes as a cable's caller in a design. */
+export const DOOR = "door";
+
+/**
+ * A piece the player placed on the data center floor: a component, its
+ * size and instances, at a tile corner (u downstream, v across, in floor
+ * tiles from the build room's origin, which is just inside the door).
+ */
+export interface DesignPiece {
+  readonly id: string;
+  /** Its component's id, as MapNode.kind. */
+  readonly kind: string;
+  readonly size: Size;
+  readonly instances: number;
+  readonly tile: { readonly u: number; readonly v: number };
+  /**
+   * The rest of a scenario node it was loaded from (queries, overrides, a
+   * hit rate, indexed...), kept as is and written back on save.
+   */
+  readonly extra?: Readonly<Record<string, unknown>>;
+}
+
+/** A cable between two pieces, or from the door (DOOR) to a piece. */
+export interface DesignCable {
+  readonly from: string;
+  readonly to: string;
+  readonly mode: "sync" | "async";
+  /** The rest of a scenario edge it was loaded from (filter, weight), kept as is. */
+  readonly extra?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Who sends traffic in through the door: a scenario client without its
+ * target, or with the piece the door is connected to (null: not yet).
+ */
+export interface DesignClient {
+  readonly to: string | null;
+  /** The client as in a scenario file (id, rate, mix, source), without "to". */
+  readonly client: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * What the player builds: plain data the main thread edits and the worker
+ * runs (it becomes a scenario). The cables from the door are the clients'
+ * targets, so they are not in `cables`.
+ */
+export interface Design {
+  readonly name: string;
+  /** The town service it is built for (services.json), whose requirements apply; null for none. */
+  readonly service: string | null;
+  readonly pieces: readonly DesignPiece[];
+  readonly cables: readonly DesignCable[];
+  readonly clients: readonly DesignClient[];
+}
+
+/** A friendly message about a design, for the player. */
+export interface DesignProblem {
+  /** "error": the design cannot run yet; "warning": it runs, but look. */
+  readonly level: "error" | "warning";
+  readonly message: string;
+  /** The pieces it is about, to highlight. */
+  readonly pieces: readonly string[];
+}
+
+/** What the worker found when it loaded a design. */
+export interface DesignReport {
+  /** Whether traffic flows: the design had no errors and runs from tick 0. */
+  readonly runs: boolean;
+  readonly problems: readonly DesignProblem[];
+}
+
+/** One size a card can come in, with its price. */
+export interface CardSize {
+  readonly id: Size;
+  /** The product's name for it, e.g. "Standard-2X". */
+  readonly product: string;
+  /** Requests it works on at once per instance (threads, vCPUs). */
+  readonly servers: number;
+  /** US dollars per month for one instance. */
+  readonly monthly: number;
+}
+
+/** A requirement of the service and whether a card's component meets it. */
+export interface CardRequirement {
+  /** In plain words: "Transactions". */
+  readonly label: string;
+  readonly met: boolean;
+  /** Why not, from the engine's requirement check; null when met. */
+  readonly reason: string | null;
+}
+
+/** A card in the build drawer. */
+export interface CatalogCard {
+  readonly component: string;
+  readonly tabs: readonly string[];
+  readonly name: string;
+  readonly product: string;
+  readonly strength: string;
+  readonly weakness: string;
+  readonly bestFor: string;
+  /** Null: one size (a managed service). Else small, medium and large. */
+  readonly sizes: readonly CardSize[] | null;
+  /** US dollars per month for one instance at its smallest size. */
+  readonly monthly: number;
+  /** US dollars per million requests on top, or null. */
+  readonly perMillionRequests: number | null;
+  /**
+   * The service's requirements, for a card that stores data; empty for a
+   * card that does not (it passes writes on to whatever is behind it).
+   */
+  readonly requirements: readonly CardRequirement[];
+}
+
+/** A town service, as build mode shows it. */
+export interface ServiceInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly door: string;
+  readonly description: string;
+  /** Its requirements in plain words. */
+  readonly needs: readonly string[];
+}
+
+/** What the build drawer offers for one service at one level. */
+export interface Catalog {
+  readonly level: string;
+  readonly tabs: readonly { readonly id: string; readonly name: string }[];
+  /** The unlocked cards, in content order. */
+  readonly cards: readonly CatalogCard[];
+  readonly service: ServiceInfo | null;
+}
+
 /** How to load a scenario. */
 export interface LoadOptions {
   /** Run its scripted events (default true); off, the player makes the fixes. */
@@ -202,6 +343,21 @@ export interface SimWorkerApi {
   /** Applies a player action at the current tick boundary and logs it. */
   act(action: PlayerAction): void;
   getActionLog(): readonly LoggedAction[];
+  /** The build drawer's cards for a service (null: none) at a level (default: content's). */
+  getCatalog(service: string | null, level?: string): Catalog;
+  /** An empty room for a service: no pieces, its clients at the door. */
+  newDesign(service: string): Design;
+  /** A shipped scenario as a design, to build on. */
+  scenarioDesign(id: string): Design;
+  /**
+   * Runs a design from tick 0 (playing, at the current speed) when it can
+   * run; otherwise shows its pieces idle. Returns what it found.
+   */
+  loadDesign(design: Design): DesignReport;
+  /** A design as scenario JSON, to save. */
+  exportDesign(design: Design): unknown;
+  /** Scenario JSON (a saved design or any scenario file) as a design. Throws with what is wrong. */
+  importDesign(json: unknown): Design;
   /** Calls `onFrame` with a frame after every change, until replaced. */
   subscribe(onFrame: (frame: WorkerFrame) => void): void;
 }

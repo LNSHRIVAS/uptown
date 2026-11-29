@@ -1,0 +1,13 @@
+{
+  "default": "sandbox",
+  "levels": {
+    "sandbox": {
+      "name": "Sandbox",
+      "cards": ["server", "database", "cache", "load-balancer", "cdn", "queue"]
+    },
+    "starter": {
+      "name": "First shop",
+      "cards": ["server", "database", "cache"]
+    }
+  }
+}

@@ -113,16 +113,17 @@ export const theme = {
   } as KindStyle,
   layout: {
     /**
-     * One step of a scenario "position", in floor grid cells: a column
-     * (downstream) is `flow` cells along one floor diagonal, a row is
-     * `row` cells along the other, so nodes sit on grid corners and the
-     * flow runs straight across the screen.
+     * One step of a scenario "position", in floor tiles: a column
+     * (downstream) is `flow` tiles along one side of the floor, a row is
+     * `row` tiles along the other, so nodes sit on tile corners.
      */
     cell: { flow: 4, row: 3 },
     /** Instances drawn before the rest collapse into a "×N" badge. */
     maxUnitsShown: 4,
     /** The room's floor beyond the outermost nodes, in world units. */
     groundMargin: 1.0,
+    /** The smallest floor, in tiles along u and v (even numbers). */
+    minFloorTiles: { u: 10, v: 8 },
     /** Rounding radius of the blocks. */
     cornerRadius: 0.08,
   },
@@ -143,7 +144,13 @@ export const theme = {
     fontPx: 12,
   },
   camera: {
-    /** Distance from the target along the isometric direction. */
+    /**
+     * Direction from the target to the camera (normalised in code): the
+     * town's (townTheme.camera.direction), so the room is seen at the
+     * town's angle, a diorama seen from a corner.
+     */
+    direction: [1, 1.05, 1.15] as const,
+    /** Distance from the target along the view direction. */
     distance: 60,
     /** Pixels per world unit. */
     minZoom: 12,
@@ -164,6 +171,17 @@ export const theme = {
    * round it, softly blurred and dimmed (style.css .dc-layer).
    */
   room: {
+    /**
+     * The floor's tiles: a warm checker of two creams, each tile a little
+     * lighter or darker (a fixed hash, up to tileJitter), with grout
+     * showing between them (tileGap of each tile, world units).
+     */
+    tileA: "#f4ecdc",
+    tileB: "#ebdfc6",
+    grout: "#d3c09c",
+    tileGap: 0.05,
+    tileThickness: 0.03,
+    tileJitter: 0.035,
     plinth: 0.3,
     plinthColor: "#d9c39b",
     wallHeight: 0.8,
@@ -189,12 +207,12 @@ export const theme = {
   },
   grid: {
     /**
-     * The floor grid runs along the plan's axes, as the cables do, and one
-     * cell is √2 world units: a column step is layout.cell.flow cells and
-     * a row step layout.cell.row cells, so nodes sit on grid corners and
-     * cables lie along grid lines.
+     * One floor tile, world units. The tiles run along the plan's axes, as
+     * the cables do: a column step is layout.cell.flow tiles and a row
+     * step layout.cell.row tiles, so nodes sit on tile corners and cables
+     * lie along tile edges.
      */
-    cellSize: Math.SQRT2,
+    cellSize: 1.4,
     cellThickness: 0.6,
   },
   /** A ghost unit (a node with no instances): how see-through it is. */
@@ -308,6 +326,23 @@ export const theme = {
     opacity: 0.9,
     /** Pointer travel, px, past which a press is a pan, not a click. */
     clickSlopPx: 4,
+  },
+  /** Build mode: the selection, the ghost of a card being placed, the door. */
+  build: {
+    /** A selected cable (a selected piece has the selection ring). */
+    selected: "#2f7d5a",
+    /** The see-through block showing where a dragged card will stand. */
+    ghostOpacity: 0.5,
+    /** Invisible hit width round a cable, world units, so it is easy to click. */
+    cableHitWidth: 0.45,
+    door: {
+      frame: "#b4643f",
+      panel: "#7fa88a",
+      knob: "#f2c14e",
+      mat: "#c98f5e",
+      width: 1.1,
+      height: 1.5,
+    },
   },
   /** The engineer panel's sparklines (ui/EngineerPanel.tsx). */
   sparkline: {

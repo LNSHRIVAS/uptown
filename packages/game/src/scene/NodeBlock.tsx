@@ -17,7 +17,13 @@ import {
   Object3D,
 } from "three";
 import { useUi } from "../store";
-import { instanceUnits, toWorld, type PlacedNode } from "./layout";
+import { clickPiece, useBuild } from "../ui/builder/buildStore";
+import {
+  facingCamera,
+  instanceUnits,
+  toWorld,
+  type PlacedNode,
+} from "./layout";
 import type { LiveRef } from "./live";
 import { softDisc } from "./textures";
 import { kindStyle, theme, type KindStyle } from "./theme";
@@ -31,6 +37,9 @@ import {
   shelfSlot,
   slotScale,
 } from "./visuals";
+
+/** Halos turn to face the camera. */
+const FACING = facingCamera();
 
 export function NodeBlock({
   node,
@@ -69,11 +78,13 @@ export function NodeBlock({
     onPointerOut: () => {
       if (useUi.getState().hovered === node.id) setHovered(null);
     },
-    // A click (not the end of a pan) opens the node's engineer panel.
+    // A click (not the end of a pan) opens the node's engineer panel,
+    // or while building selects it (or connects the selected piece to it).
     onClick: (e: ThreeEvent<MouseEvent>) => {
       e.stopPropagation();
       if (e.delta > theme.selection.clickSlopPx) return;
-      setSelected(node.id);
+      if (useBuild.getState().active) clickPiece(node.id);
+      else setSelected(node.id);
     },
   };
 
@@ -141,7 +152,7 @@ function Glow({
 }
 
 /** A ring on the floor round the node whose engineer panel is open. */
-function SelectionRing({ radius }: { readonly radius: number }) {
+export function SelectionRing({ radius }: { readonly radius: number }) {
   const r = radius + theme.selection.gap;
   return (
     <mesh
@@ -198,7 +209,7 @@ function RoofLight({
       <mesh
         ref={halo}
         visible={false}
-        rotation={[-Math.atan(Math.SQRT1_2), Math.PI / 4, 0, "YXZ"]}
+        rotation={[FACING.x, FACING.y, 0, "YXZ"]}
         raycast={() => null}
       >
         <circleGeometry args={[r * 4, 32]} />
@@ -315,9 +326,9 @@ function Shelves({
     mesh.instanceMatrix.needsUpdate = true;
   });
   const at = toWorld({ u: 0, v: s.offsetV });
-  // The shelf runs along the plan's u: the world turned by 45°.
+  // The shelf runs along the plan's u, which is the world's x.
   return (
-    <group position={[at.x, 0, at.z]} rotation={[0, Math.PI / 4, 0]}>
+    <group position={[at.x, 0, at.z]}>
       {Array.from({ length: s.rows }, (_, r) => (
         <mesh
           key={r}

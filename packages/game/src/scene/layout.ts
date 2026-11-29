@@ -7,15 +7,14 @@
 //
 // Two frames:
 // - The plan, (u, v) in world units: u grows downstream, v to the next row.
-//   The isometric camera sees u as straight left to right on screen and v
-//   as straight down, so a column of nodes lines up perpendicular to the
-//   flow. A scenario "position" {x, y} is in plan steps: u = x × flow × √2,
-//   v = y × row × √2 (theme.layout.cell, in floor grid cells).
-// - The world, (x, y, z), y up: the plan turned 45° so the blocks and the
-//   floor grid stay square to the world axes, as in any isometric game:
-//   x = (u + v) / √2, z = (v − u) / √2. The floor and its grid are laid
-//   along the plan, so a node sits on a grid corner and every cable runs
-//   along a grid line.
+//   A scenario "position" {x, y} is in plan steps: u = x × flow × cell,
+//   v = y × row × cell (theme.layout.cell, in floor tiles).
+// - The world, (x, y, z), y up. The plan lies along the world's axes
+//   (x = u, z = v), as the town's tile grid does, and the camera looks
+//   along the town's own isometric direction (theme.camera.direction), so
+//   the room reads as a diorama: a diamond floor seen from a corner, the
+//   flow running down to the right and the rows down to the left. A node
+//   sits on a tile corner and every cable runs along tile edges.
 import type { DataCenterMap, MapEdge } from "../worker-api";
 import { kindStyle, theme as defaultTheme, type Theme } from "./theme";
 
@@ -96,13 +95,9 @@ const DATA_STORE_KINDS: readonly string[] = ["database"];
 
 const EPS = 1e-9;
 
-/** Plan → world, on the ground. */
+/** Plan → world, on the ground: the plan lies along the world's axes. */
 export function toWorld(p: PlanPoint, y = 0): Vec3 {
-  return {
-    x: (p.u + p.v) * Math.SQRT1_2,
-    y,
-    z: (p.v - p.u) * Math.SQRT1_2,
-  };
+  return { x: p.u, y, z: p.v };
 }
 
 /** World → plan (the height is dropped). */
@@ -110,15 +105,21 @@ export function toPlan(p: {
   readonly x: number;
   readonly z: number;
 }): PlanPoint {
-  return { u: (p.x - p.z) * Math.SQRT1_2, v: (p.x + p.z) * Math.SQRT1_2 };
+  return { u: p.x, v: p.z };
 }
 
 /** Plan distance between two columns and between two rows. */
 export function pitch(t: Theme = defaultTheme): { u: number; v: number } {
   return {
-    u: t.layout.cell.flow * Math.SQRT2,
-    v: t.layout.cell.row * Math.SQRT2,
+    u: t.layout.cell.flow * t.grid.cellSize,
+    v: t.layout.cell.row * t.grid.cellSize,
   };
+}
+
+/** A plan point to a grid cell (fractions allowed), the inverse of a position. */
+export function cellOf(p: PlanPoint, t: Theme = defaultTheme): Cell {
+  const step = pitch(t);
+  return { x: p.u / step.u, y: p.v / step.v };
 }
 
 /**
@@ -201,6 +202,7 @@ export function autoCells(map: DataCenterMap): Map<string, Cell> {
 export function layoutScene(
   map: DataCenterMap,
   t: Theme = defaultTheme,
+  options: { readonly floor?: Floor } = {},
 ): SceneLayout {
   const auto = autoCells(map);
   const step = pitch(t);
@@ -257,7 +259,10 @@ export function layoutScene(
     };
   });
 
-  const bounds = planBoundsOf(nodes);
+  // With a given floor (the build room), the camera may pan over all of it.
+  const bounds = options.floor
+    ? floorBounds(options.floor)
+    : planBoundsOf(nodes);
   // Snapped to whole cells, so the grid's lines (drawn from the floor's
   // centre) pass through the nodes.
   const cell = t.grid.cellSize;
@@ -268,13 +273,21 @@ export function layoutScene(
     nodes,
     cables,
     bounds,
-    floor: {
+    floor: options.floor ?? {
       centre: {
         u: snap((bounds.minU + bounds.maxU) / 2),
         v: snap((bounds.minV + bounds.maxV) / 2),
       },
-      width: cells(bounds.maxU - bounds.minU + 2 * m + 2 * cell),
-      depth: cells(bounds.maxV - bounds.minV + 2 * m + 2 * cell),
+      // At least the theme's smallest room, so a short chain still
+      // stands in a room rather than on a strip.
+      width: Math.max(
+        cells(bounds.maxU - bounds.minU + 2 * m + 2 * cell),
+        t.layout.minFloorTiles.u * cell,
+      ),
+      depth: Math.max(
+        cells(bounds.maxV - bounds.minV + 2 * m + 2 * cell),
+        t.layout.minFloorTiles.v * cell,
+      ),
     },
   };
 }
@@ -357,6 +370,15 @@ function properlyCross(
   return o1 * o2 < 0 && o3 * o4 < 0;
 }
 
+function floorBounds(f: Floor): PlanBounds {
+  return {
+    minU: f.centre.u - f.width / 2,
+    maxU: f.centre.u + f.width / 2,
+    minV: f.centre.v - f.depth / 2,
+    maxV: f.centre.v + f.depth / 2,
+  };
+}
+
 function planBoundsOf(nodes: readonly PlacedNode[]): PlanBounds {
   if (nodes.length === 0) return { minU: 0, maxU: 0, minV: 0, maxV: 0 };
   const us = nodes.map((n) => n.u);
@@ -416,23 +438,62 @@ export function instanceUnits(
 }
 
 /**
- * The isometric view direction, from the target towards the camera: 45°
- * around and 35.26° up (arctan 1/√2). It sees the plan's u as screen right
- * and v as screen down.
+ * The view direction, from the target towards the camera: the town's own
+ * (theme.camera.direction, normalised), so the room is seen at the same
+ * angle as the town round it.
  */
-export const ISO_DIRECTION: Vec3 = (() => {
-  const s = 1 / Math.sqrt(3);
-  return { x: s, y: s, z: s };
-})();
+export function viewDirection(t: Theme = defaultTheme): Vec3 {
+  const [x, y, z] = t.camera.direction;
+  const n = Math.hypot(x, y, z);
+  return { x: x / n, y: y / n, z: z / n };
+}
+
+/** The camera's screen axes in the world: right, and up (y up, no roll). */
+function screenAxes(t: Theme): { right: Vec3; up: Vec3 } {
+  const d = viewDirection(t);
+  // right = forward × world up, forward = −d.
+  const rn = Math.hypot(d.z, d.x);
+  const right = { x: d.z / rn, y: 0, z: -d.x / rn };
+  // up = right × forward.
+  const up = {
+    x: -(right.y * d.z - right.z * d.y),
+    y: -(right.z * d.x - right.x * d.z),
+    z: -(right.x * d.y - right.y * d.x),
+  };
+  return { right, up };
+}
+
+/** The view direction of the default theme. */
+export const ISO_DIRECTION: Vec3 = viewDirection();
 
 /**
  * Where a world point lands on screen relative to the camera target, in
- * world units at zoom 1: right and down. Right is the plan's u exactly.
+ * world units at zoom 1: right and down.
  */
-export function screenOffset(p: Vec3): { right: number; down: number } {
+export function screenOffset(
+  p: Vec3,
+  t: Theme = defaultTheme,
+): { right: number; down: number } {
+  const { right, up } = screenAxes(t);
   return {
-    right: (p.x - p.z) * Math.SQRT1_2,
-    down: ((p.x + p.z) / 2 - p.y) * Math.sqrt(2 / 3),
+    right: p.x * right.x + p.y * right.y + p.z * right.z,
+    down: -(p.x * up.x + p.y * up.y + p.z * up.z),
+  };
+}
+
+/** The point on the ground that shows at (right, down) from the target. */
+export function groundAt(
+  right: number,
+  down: number,
+  t: Theme = defaultTheme,
+): Vec3 {
+  const { right: r, up: u } = screenAxes(t);
+  // x r.x + z r.z = right; x u.x + z u.z = −down.
+  const det = r.x * u.z - r.z * u.x;
+  return {
+    x: (right * u.z - r.z * -down) / det,
+    y: 0,
+    z: (r.x * -down - u.x * right) / det,
   };
 }
 
@@ -517,19 +578,22 @@ export function fitView(
     for (const du of [-r, r])
       for (const dv of [-r, r])
         for (const y of [0, t.camera.fitHeight]) {
-          const s = screenOffset(toWorld({ u: n.u + du, v: n.v + dv }, y));
+          const s = screenOffset(toWorld({ u: n.u + du, v: n.v + dv }, y), t);
           rights.push(s.right);
           downs.push(s.down);
         }
   }
   if (floor !== undefined) {
-    const w = floor.width / 2 + t.room.wallThickness;
+    // The walls stand along the back two sides (−u and −v).
+    const w = floor.width / 2;
     const d = floor.depth / 2;
-    for (const du of [-w, w])
-      for (const dv of [-d - t.room.wallThickness, d])
+    const wt = t.room.wallThickness;
+    for (const du of [-w - wt, w])
+      for (const dv of [-d - wt, d])
         for (const y of [-t.room.plinth, t.room.wallHeight]) {
           const s = screenOffset(
             toWorld({ u: floor.centre.u + du, v: floor.centre.v + dv }, y),
+            t,
           );
           rights.push(s.right);
           downs.push(s.down);
@@ -555,9 +619,7 @@ export function fitView(
   const dy = (insets.top - insets.bottom) / 2;
   const right = (minR + maxR) / 2 - dx / zoom;
   const down = (minD + maxD) / 2 - dy / zoom;
-  // The ground point there: right = u, down = v / √3.
-  const centre = toWorld({ u: right, v: down * Math.sqrt(3) });
-  return { target: centre, zoom };
+  return { target: groundAt(right, down, t), zoom };
 }
 
 /**
@@ -580,4 +642,149 @@ export function clampTarget(
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
+}
+
+/** One floor tile: its centre relative to the floor's centre, and its colour. */
+export interface FloorTile {
+  readonly x: number;
+  readonly z: number;
+  readonly color: string;
+}
+
+/**
+ * The floor's tiles, one per grid cell over a floor `width` × `depth`
+ * (whole cells, centred on a tile corner): a checker of the theme's two
+ * tile colours, each a little lighter or darker by a fixed hash of its
+ * cell, so the floor reads as laid by hand and looks the same every time.
+ */
+export function floorTiles(
+  width: number,
+  depth: number,
+  t: Theme = defaultTheme,
+): FloorTile[] {
+  const cell = t.grid.cellSize;
+  const nu = Math.max(1, Math.round(width / cell));
+  const nv = Math.max(1, Math.round(depth / cell));
+  const tiles: FloorTile[] = [];
+  for (let i = 0; i < nu; i++) {
+    for (let j = 0; j < nv; j++) {
+      const base = (i + j) % 2 === 0 ? t.room.tileA : t.room.tileB;
+      const jitter = (hash2(i, j) * 2 - 1) * t.room.tileJitter;
+      tiles.push({
+        x: -width / 2 + cell * (i + 0.5),
+        z: -depth / 2 + cell * (j + 0.5),
+        color: shade(base, jitter),
+      });
+    }
+  }
+  return tiles;
+}
+
+/** A fixed hash of two integers to [0, 1). */
+function hash2(i: number, j: number): number {
+  let h = Math.imul(i * 374761393 + j * 668265263, 1274126177);
+  h ^= h >>> 13;
+  h = Math.imul(h, 1103515245);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** A "#rrggbb" colour lightened (k > 0) or darkened (k < 0) by k of the way. */
+function shade(hex: string, k: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const channel = (c: number) =>
+    Math.round(k >= 0 ? c + (255 - c) * k : c * (1 + k));
+  const r = channel((n >> 16) & 255);
+  const g = channel((n >> 8) & 255);
+  const b = channel(n & 255);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * Euler angles (x, then y, order "YXZ") that turn a flat disc (facing +z)
+ * to face the camera along the view direction: for halos and glows.
+ */
+export function facingCamera(t: Theme = defaultTheme): {
+  readonly x: number;
+  readonly y: number;
+} {
+  const d = viewDirection(t);
+  return { x: -Math.asin(d.y), y: Math.atan2(d.x, d.z) };
+}
+
+/**
+ * A node's box in the world, relative to its footprint centre: its drawn
+ * units (instanceUnits) and the label above them. What a tooltip must not
+ * cover.
+ */
+export function nodeExtent(
+  kind: string,
+  instances: number,
+  t: Theme = defaultTheme,
+): { readonly min: Vec3; readonly max: Vec3 } {
+  const units = instanceUnits(kind, instances, t);
+  const [w, h, d] = units.size;
+  const xs = units.offsets.flatMap((o) => [o.x - w / 2, o.x + w / 2]);
+  const ys = units.offsets.flatMap((o) => [o.y - h / 2, o.y + h / 2]);
+  const zs = units.offsets.flatMap((o) => [o.z - d / 2, o.z + d / 2]);
+  return {
+    min: { x: Math.min(...xs), y: Math.min(0, ...ys), z: Math.min(...zs) },
+    max: {
+      x: Math.max(...xs),
+      y: Math.max(...ys, units.top + t.label.lift),
+      z: Math.max(...zs),
+    },
+  };
+}
+
+/** Where a tooltip goes, in pixels from the canvas's top left. */
+export interface TooltipPlacement {
+  readonly left: number;
+  readonly top: number;
+  readonly side: "right" | "left" | "above" | "below";
+}
+
+/**
+ * Places a tooltip of size `tip` beside the node's box on screen, never
+ * over it: to its right if it fits in the viewport, else to its left,
+ * else above, else below, `gap` pixels clear of the box, and kept inside
+ * the viewport along the other axis.
+ */
+export function tooltipPlacement(
+  node: ScreenRect,
+  tip: { readonly width: number; readonly height: number },
+  viewport: { readonly width: number; readonly height: number },
+  gap = 12,
+): TooltipPlacement {
+  const edge = 4;
+  const clampTo = (v: number, size: number, room: number) =>
+    Math.max(edge, Math.min(v, room - size - edge));
+  const midY = (node.top + node.bottom) / 2 - tip.height / 2;
+  const midX = (node.left + node.right) / 2 - tip.width / 2;
+  if (node.right + gap + tip.width <= viewport.width - edge) {
+    return {
+      left: node.right + gap,
+      top: clampTo(midY, tip.height, viewport.height),
+      side: "right",
+    };
+  }
+  if (node.left - gap - tip.width >= edge) {
+    return {
+      left: node.left - gap - tip.width,
+      top: clampTo(midY, tip.height, viewport.height),
+      side: "left",
+    };
+  }
+  if (node.top - gap - tip.height >= edge) {
+    return {
+      left: clampTo(midX, tip.width, viewport.width),
+      top: node.top - gap - tip.height,
+      side: "above",
+    };
+  }
+  return {
+    left: clampTo(midX, tip.width, viewport.width),
+    top: node.bottom + gap,
+    side: "below",
+  };
 }

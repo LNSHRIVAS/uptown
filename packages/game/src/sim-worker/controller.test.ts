@@ -363,3 +363,40 @@ describe("scenarios", () => {
     expect(() => controller.play()).toThrow(/No scenario/);
   });
 });
+
+describe("designs in the run loop", () => {
+  it("runs each loaded design afresh and playing, with a new revision", () => {
+    const { controller, advance } = harness();
+    const empty = controller.newDesign("bakery-orders");
+    const report = controller.loadDesign(empty);
+    expect(report.runs).toBe(false);
+    expect(controller.frame().scenario).toMatchObject({
+      id: "design",
+      revision: 1,
+    });
+    const built = {
+      ...empty,
+      pieces: [
+        {
+          id: "app",
+          kind: "server",
+          size: "medium" as const,
+          instances: 3,
+          tile: { u: 2, v: 0 },
+        },
+      ],
+      clients: empty.clients.map((c) => ({ ...c, to: "app" })),
+    };
+    expect(controller.loadDesign(built).runs).toBe(true);
+    advance(2_000);
+    const f = controller.frame();
+    expect(f.scenario.revision).toBe(2);
+    expect(f.playing).toBe(true);
+    expect(f.tick).toBeGreaterThan(10);
+    expect(f.snapshot!.totals.offeredRate).toBeCloseTo(35, 0);
+    // Restart runs the same design again from tick 0.
+    controller.restart();
+    expect(controller.frame().tick).toBe(0);
+    expect(controller.frame().scenario.revision).toBe(2);
+  });
+});

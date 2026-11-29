@@ -30,5 +30,25 @@
   "dropStaleRequests": {
     "value": false,
     "source": "A default Rails app on Heroku works on every request it takes in, even after the router gave up on it: \"While the router has returned a response to the client, your application will not know that the request it is processing has reached a time-out, and your application will continue to work on the request.\" (Heroku Dev Center, Request Timeout, https://devcenter.heroku.com/articles/request-timeout). The fix is an upgrade, rack-timeout's wait_timeout: \"When a request has a wait time greater than wait_timeout, it'll be dropped without ever being sent down to the application\"; \"wait_timeout is set at a default of 30 seconds, matching Heroku's router's timeout\" (rack-timeout docs, Settings, https://github.com/zombocom/rack-timeout/blob/main/doc/settings.md). With it on, the node's timeoutMs is the wait_timeout."
+  },
+  "sizes": {
+    "small": {
+      "name": "Standard-1X",
+      "concurrencyPerInstance": 3,
+      "costPerInstanceHour": 0.034,
+      "source": "Heroku Dev Center, Deploying Rails Applications with the Puma Web Server, \"Recommended default Puma process and thread configuration\" (https://devcenter.heroku.com/articles/deploying-rails-applications-with-the-puma-web-server): \"standard-1x | 1 (2 if enough memory) | 3\": one Puma process of 3 threads (RAILS_MAX_THREADS), 3 servers. Heroku pricing, Cedar dynos (https://www.heroku.com/pricing): \"Standard-1X | $25 | 0.5 GB\", ÷ 730 h ≈ $0.034/h. The component's defaults."
+    },
+    "medium": {
+      "name": "Standard-2X",
+      "concurrencyPerInstance": 6,
+      "costPerInstanceHour": 0.068,
+      "source": "Heroku Dev Center, Deploying Rails Applications with the Puma Web Server, \"Recommended default Puma process and thread configuration\" (https://devcenter.heroku.com/articles/deploying-rails-applications-with-the-puma-web-server): \"standard-2x | 2 | 3\": two Puma processes of 3 threads, 6 servers. Heroku pricing, Cedar dynos (https://www.heroku.com/pricing): \"Standard-2X | $50 | 1 GB\", ÷ 730 h ≈ $0.068/h."
+    },
+    "large": {
+      "name": "Performance-L",
+      "concurrencyPerInstance": 24,
+      "costPerInstanceHour": 0.685,
+      "source": "Heroku Dev Center, Deploying Rails Applications with the Puma Web Server, \"Recommended default Puma process and thread configuration\" (https://devcenter.heroku.com/articles/deploying-rails-applications-with-the-puma-web-server): \"performance-l | 8 | 3\": eight Puma processes of 3 threads, 24 servers. Heroku pricing, Cedar dynos (https://www.heroku.com/pricing): \"Performance-L | $500 | 14 GB\", ÷ 730 h ≈ $0.685/h. Simplification: S stays 200 ms on every size (a dedicated dyno's faster CPU is not modeled)."
+    }
   }
 }

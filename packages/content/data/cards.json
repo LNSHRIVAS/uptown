@@ -1,0 +1,80 @@
+{
+  "tabs": [
+    {
+      "id": "run",
+      "name": "Run the app"
+    },
+    {
+      "id": "store",
+      "name": "Store data"
+    },
+    {
+      "id": "faster",
+      "name": "Make it faster"
+    },
+    {
+      "id": "spread",
+      "name": "Spread the load"
+    },
+    {
+      "id": "later",
+      "name": "Do it later"
+    }
+  ],
+  "cards": [
+    {
+      "component": "server",
+      "tabs": ["run"],
+      "name": "App server",
+      "product": "Rails on a Heroku dyno",
+      "strength": "Runs your app's code",
+      "weakness": "Handles only a few requests at once",
+      "bestFor": "Every service"
+    },
+    {
+      "component": "database",
+      "tabs": ["store"],
+      "name": "Database",
+      "product": "PostgreSQL on Amazon RDS",
+      "strength": "Keeps data safe, with transactions",
+      "weakness": "Slow queries make everyone wait",
+      "bestFor": "Orders, accounts, money"
+    },
+    {
+      "component": "cache",
+      "tabs": ["faster", "store"],
+      "name": "Cache",
+      "product": "Redis on Amazon ElastiCache",
+      "strength": "Answers repeat reads in a blink",
+      "weakness": "Can be stale; keeps nothing for good",
+      "bestFor": "Busy pages, in front of a database"
+    },
+    {
+      "component": "cdn",
+      "tabs": ["faster"],
+      "name": "Content delivery network",
+      "product": "Amazon CloudFront",
+      "strength": "Serves files from near the visitor",
+      "weakness": "Only helps with images and scripts",
+      "bestFor": "Sites with lots of pictures"
+    },
+    {
+      "component": "load-balancer",
+      "tabs": ["spread"],
+      "name": "Load balancer",
+      "product": "AWS Application Load Balancer",
+      "strength": "Shares traffic, skips broken servers",
+      "weakness": "Needs servers behind it",
+      "bestFor": "More than one app server"
+    },
+    {
+      "component": "queue",
+      "tabs": ["later"],
+      "name": "Message queue",
+      "product": "Amazon SQS",
+      "strength": "Takes slow work now, does it later",
+      "weakness": "Work finishes after the visitor leaves",
+      "bestFor": "Uploads, emails, reports"
+    }
+  ]
+}

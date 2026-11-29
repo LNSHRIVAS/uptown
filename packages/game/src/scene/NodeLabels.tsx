@@ -9,7 +9,13 @@ import { useFrame } from "@react-three/fiber";
 import type { CSSProperties, RefObject } from "react";
 import { Vector3 } from "three";
 import { useUi } from "../store";
-import { instanceUnits, type PlacedNode, type SceneLayout } from "./layout";
+import {
+  instanceUnits,
+  nodeExtent,
+  tooltipPlacement,
+  type PlacedNode,
+  type SceneLayout,
+} from "./layout";
 import { theme } from "./theme";
 import { ageText, isOverloaded, nodeTooltip } from "./visuals";
 
@@ -28,6 +34,7 @@ export function NodeLabels({
       {layout.nodes.map((node) => (
         <NodeLabel key={node.id} node={node} labels={labels} />
       ))}
+      <NodeTooltip layout={layout} labels={labels} />
     </div>
   );
 }
@@ -70,19 +77,53 @@ function NodeLabel({
       className="node-label"
       style={hovered ? { ...labelRow, zIndex: 10 } : labelRow}
     >
-      <span style={label}>{node.id}</span>
+      <span style={label}>{node.kind === "door" ? node.name : node.id}</span>
       {units.badge !== null && <span style={badge}>×{units.badge}</span>}
       {offline && <span style={offSign}>off</span>}
       {overloaded && <span style={overloadSign}>overloaded</span>}
       {age !== null && <span style={ageSign}>oldest {age}</span>}
-      {hovered && (
-        <div className="node-tooltip" style={tooltip} role="tooltip">
-          <strong>{node.id}</strong> <small>{node.name}</small>
-          {nodeTooltip(metrics, { broker }).map((line) => (
-            <div key={line}>{line}</div>
-          ))}
-        </div>
-      )}
+    </div>
+  );
+}
+
+/** The registry key of the hovered node's tooltip. */
+const TOOLTIP = "\u0000tooltip";
+
+/**
+ * The hovered node's tooltip with its real numbers. LabelTracker places it
+ * beside the node's box on screen (tooltipPlacement), never over it.
+ */
+function NodeTooltip({
+  layout,
+  labels,
+}: {
+  readonly layout: SceneLayout;
+  readonly labels: LabelRegistry;
+}) {
+  const hovered = useUi((s) => s.hovered);
+  const node = layout.nodes.find((n) => n.id === hovered);
+  const metrics = useUi((s) =>
+    s.frame?.snapshot?.nodes.find((n) => n.nodeId === hovered),
+  );
+  if (node === undefined) return null;
+  return (
+    <div
+      ref={(el) => {
+        if (el === null) return;
+        labels.current.set(TOOLTIP, el);
+        return () => {
+          labels.current.delete(TOOLTIP);
+        };
+      }}
+      data-node={node.id}
+      className="node-tooltip"
+      style={tooltip}
+      role="tooltip"
+    >
+      <strong>{node.id}</strong> <small>{node.name}</small>
+      {nodeTooltip(metrics, { broker: node.kind === "queue" }).map((line) => (
+        <div key={line}>{line}</div>
+      ))}
     </div>
   );
 }
@@ -97,17 +138,52 @@ export function LabelTracker({
 }) {
   const at = new Vector3();
   useFrame(({ camera, size }) => {
+    const toScreen = (x: number, y: number, z: number) => {
+      at.set(x, y, z).project(camera);
+      return {
+        x: ((at.x + 1) / 2) * size.width,
+        y: ((1 - at.y) / 2) * size.height,
+      };
+    };
     for (const node of layout.nodes) {
       const el = labels.current.get(node.id);
       if (el === undefined) continue;
-      at.set(node.x, Number(el.dataset["height"] ?? 0), node.z).project(camera);
-      const x = ((at.x + 1) / 2) * size.width;
-      const y = ((1 - at.y) / 2) * size.height;
-      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-      // The tooltip opens towards the middle, so it stays on screen.
-      el.dataset["side"] = x > size.width * 0.6 ? "left" : "right";
+      const p = toScreen(node.x, Number(el.dataset["height"] ?? 0), node.z);
+      el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
       el.style.visibility = "visible";
     }
+    // The tooltip goes beside the hovered node's box (its units and its
+    // label), never over it.
+    const tip = labels.current.get(TOOLTIP);
+    const node = layout.nodes.find((n) => n.id === tip?.dataset["node"]);
+    if (tip === undefined || node === undefined) return;
+    const instances =
+      useUi.getState().frame?.nodes.find((n) => n.id === node.id)?.instances ??
+      1;
+    const { min, max } = nodeExtent(node.kind, instances);
+    const box = {
+      left: Infinity,
+      top: Infinity,
+      right: -Infinity,
+      bottom: -Infinity,
+    };
+    for (const x of [min.x, max.x])
+      for (const y of [min.y, max.y])
+        for (const z of [min.z, max.z]) {
+          const p = toScreen(node.x + x, y, node.z + z);
+          box.left = Math.min(box.left, p.x);
+          box.right = Math.max(box.right, p.x);
+          box.top = Math.min(box.top, p.y);
+          box.bottom = Math.max(box.bottom, p.y);
+        }
+    const place = tooltipPlacement(
+      box,
+      { width: tip.offsetWidth, height: tip.offsetHeight },
+      size,
+    );
+    tip.style.transform = `translate(${place.left}px, ${place.top}px)`;
+    tip.dataset["side"] = place.side;
+    tip.style.visibility = "visible";
   });
   return null;
 }
@@ -164,9 +240,12 @@ const ageSign: CSSProperties = {
   fontVariantNumeric: "tabular-nums",
 };
 const tooltip: CSSProperties = {
-  // Beside the label, clear of the node under it (style.css picks the side).
+  // Beside the node, never over it: LabelTracker places it.
   position: "absolute",
+  left: 0,
   top: 0,
+  visibility: "hidden",
+  pointerEvents: "none",
   padding: "6px 9px",
   borderRadius: 8,
   background: theme.colors.tooltipBackground,

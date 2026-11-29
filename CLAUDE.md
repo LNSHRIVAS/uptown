@@ -307,6 +307,20 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   "unlimited". Static requests that reach an app server cost it capacity:
   the server ships a file in ~6.3 ms (`serviceTimeByType`, Rails'
   ActionDispatch::Static), against 200 ms for a page.
+- **Sizes** (`ComponentDefaults.sizes`): a component may come in small,
+  medium and large, each a bigger instance with its own servers per
+  instance (`concurrencyPerInstance`), price and, if it says so, waiting
+  room (`queueCapacity`), with a source per size; small is the
+  component's defaults. The app server comes as Heroku Standard-1X,
+  Standard-2X and Performance-L (1, 2 and 8 Puma processes of 3 threads,
+  Heroku's recommended configuration), the database as RDS db.m5.large,
+  xlarge and 2xlarge (2, 4, 8 vCPUs). A scenario node picks one with
+  `"size": "medium"` (`Scenario.sizes`), and
+  `componentSpecFromContent(defaults, size)` builds its spec. Managed
+  services that scale themselves (the load balancer, CDN, queue) and the
+  cache (a bigger node buys memory, which matters only once the hit rate
+  follows the working set) have one size. Simplification: S stays the
+  same on every size (a faster CPU is not modeled).
 - **Usage cost**: a component may bill per request
   (`costPerMillionRequests`, the CDN's request fee, the queue's three API
   calls per message) on top of its instance hours: cost/h = instances ×
@@ -413,12 +427,23 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   takes the load offered per entry node. Clients (constant or piecewise-
   linear rate, read/write/static mix in percent) produce it via
   clientTraffic(clients, t).
+- **Build content** (`packages/content/data`): `cards.json` is the build
+  drawer, a card per component in plain words (name, real product, one
+  strength, one weakness, best for) under tabs by job (Run the app, Store
+  data, Make it faster, Spread the load, Do it later); its numbers come
+  from the component. `services.json` is what each town service needs
+  (`needsTransactions`... with a reason) and the traffic its townsfolk
+  send (scenario clients without a target). `unlocks.json` lists the
+  cards each level offers (sandbox: all six; starter: server, database,
+  cache).
 - **Scenarios** (`packages/content/scenarios/*.json`): nodes name a
   component from `packages/content`; a node may override its component's
   numbers (`"overrides": {"serviceTimeMs": {"value": 50, "reason": "..."}}`;
   also `poolSize`)
   until a real component exists, and every override needs a `source` or
-  `reason`. A node may set its own `hitRate` the same way
+  `reason`. A node may pick a `size`; a scenario may name the `service`
+  it serves (services.json), whose requirements build mode checks. A
+  node may set its own `hitRate` the same way
   (`{"value": 0.9, "reason": "..."}`), its `queries`
   (`{"read": {"counts": {"pk-lookup": 0.6, "unindexed-scan": 0.8},
   "reason": "..."}}`), `indexed` and `dropStaleRequests`, and a
@@ -465,17 +490,19 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   the edge it sits against; `fitView` takes the insets), eased to a new
   fit when a panel opens or closes, and clamped around the nodes. It is a
   room inside the town's building: the floor on a plinth, low walls along
-  the back and sides (the front cut away), warm lamps (`theme.room`), and
+  its two back sides (the front two cut away, like the town's diorama), warm lamps (`theme.room`), and
   a transparent canvas, so the town's last frame shows round it, blurred
   and dimmed (`.dc-layer`). Each scenario's wiring reaches
   the page as `ScenarioInfo.map` (nodes with their component kind and
   optional position, edges with mode and filter, the clients' entry
   nodes); the instances and `offline` state come from each frame's
   `nodes`. `layout.ts` is the pure mapping, unit tested. It lays nodes out
-  on a plan (u downstream, v the next row) that the camera sees as
-  straight across and straight down, turned 45° onto the world so blocks
-  and the floor grid stay square to the world axes. A node goes at its
-  scenario `"position"` ({x, y} in plan steps) when it has one, else in
+  on a plan (u downstream, v the next row) that lies along the world's
+  axes, as the town's tile grid does, and the camera looks along the
+  town's own direction (`theme.camera.direction`, tested equal), so the
+  room reads as the town's diorama: a diamond floor seen from a corner,
+  the flow running down to the right, a column down to the left. A node
+  goes at its scenario `"position"` ({x, y} in plan steps) when it has one, else in
   columns by longest path from the entries (data stores that call nothing
   in the last column), each column centred and evenly spaced, rows ordered
   by their callers' rows. Cables run bus style: a fan-out shares one trunk
@@ -485,9 +512,13 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   are units side by side or stacked, up to `maxUnitsShown`, then a "×N"
   badge. Every colour, size and timing is in `theme.ts`, so an art pass
   touches one file; red is kept for problems (the "off" sign, overload,
-  errors), so no component is red. The floor and its grid lie along the
-  plan (turned 45° on the world), one cell √2, so cables run along grid
-  lines and nodes sit on grid corners.
+  errors), so no component is red. The floor is warm checker tiles
+  over grout (`floorTiles`, a fixed hash for each tile's shade), one tile
+  `grid.cellSize`, at least `minFloorTiles`, with low walls on the two
+  back sides; cables run along tile edges and nodes sit on tile corners.
+  A hovered node's tooltip is placed beside the node's box on screen
+  (`nodeExtent`, `tooltipPlacement`: right, else left, above, below),
+  never over it.
 - **Motion** (`src/scene/`): the worker posts at ~10 Hz; `live.ts` blends
   the last two snapshots each render (`interpolate.ts`: `blendFactor` from
   their arrival times, one frame interval behind; nulls never blend) and
@@ -520,6 +551,35 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   rate slider over the range its component's content cites. Thresholds
   are in `theme.ts` (`insight`). `missing-index-player.test.ts` checks
   the player's fix: events off, Add index at 100 s, recovered by 160 s.
+- **Build mode** (`ui/builder/`, `scene/BuildFloor.tsx`,
+  `sim-worker/design.ts`): the Build button in the data center opens a
+  drawer that slides up from the bottom (the camera refits above it),
+  with the catalog's cards by tab. A card shows its price for the size
+  picked on it (S/M/L where the component has sizes) and, for a store, ✓
+  or ✗ for each of the service's requirements, from the engine's
+  `checkRequirements` on one node of it. What the player builds is a
+  `Design` (worker-api: pieces at floor tiles, cables, the door's
+  clients), plain data edited by pure functions in `edits.ts` (place at
+  the nearest free tile, move, connect, delete, size, instances) with an
+  undo/redo `History`. Each edit is committed and sent to the worker
+  (`loadDesign`), which turns it into a scenario (`designToScenario`;
+  saved files are the same JSON) and runs it afresh from tick 0, playing;
+  `designReport` says in plain words what stops it running (an empty
+  room, nothing at the door, a loop) and warns about what will go wrong
+  (a piece no traffic reaches, a requirement a store on the write path
+  does not meet). Wrong choices are allowed: the simulation shows them.
+  On the floor: drag a card (a ghost shows where it will stand, at the
+  nearest free tile corner), click the door then pieces in turn to wire
+  a chain (each new cable offers sync or async), click a cable to select
+  it, Delete removes the selection, Escape drops it, Ctrl+Z and
+  Ctrl+Shift+Z undo and redo. The door (the service's, in the back-left
+  wall) is drawn from the design, not the sim; its cable carries the
+  entry's arrivals. Opening the drawer the first time builds on the
+  scenario on the floor (`scenarioDesign`); "Empty room" starts over for
+  the bakery; Save downloads scenario JSON and Load reads any scenario
+  file back (`scenarioToDesign` keeps what build mode does not edit,
+  such as queries). While building, a click on a piece selects it for
+  building and the engineer panel stays closed.
 - **Town view** (`src/scene/town/`, the default view): the bakery
   district, a miniature on a cream plinth. `townLayout.ts` is the tile grid
   (12 × 10, one Kenney tile per cell): streets, 10 houses, the plaza with
@@ -621,6 +681,15 @@ see latency when nothing succeeds.)
 - `pnpm --filter @uptown/sim bench` — ms per tick for every scenario and a generated 40-node town
 - `pnpm --filter @uptown/game dev` / `build` — run or build the app
 - `pnpm --filter @uptown/game assets` — rebuild `public/models/town.glb` from the committed Kenney sources
+
+## Media
+
+`docs/media/`: the town (calm, in trouble), the data center room, the
+aha moment, and build mode (`build-room.jpg`, `build-picker.jpg`,
+`build-bakery.mp4`, building a working bakery from an empty room). There
+is no GPU here, so clips are captured frame by frame on a virtual clock
+(rAF and performance.now stubbed in the page, the sim stepped a tick per
+3 frames) and encoded with ffmpeg.
 
 ## Current milestone
 
