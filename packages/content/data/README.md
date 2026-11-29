@@ -5,7 +5,9 @@ JSON files for component specs, services, levels and events go here.
 Every numeric default is stored as `{ "value": <number>, "source": "<URL or short citation>" }`
 (see the `Sourced` type in `src/index.ts`). A number without a source is a bug.
 
-- `sim.json`: engine defaults (tick rate, hours per billing month).
+- `sim.json`: engine defaults (tick rate, hours per billing month, the
+  most response paths a node publishes, and the successful rate below
+  which a latency is reported as no data).
 - `query-profiles.json`: kinds of database query (primary-key lookup,
   indexed range, aggregate report, unindexed scan, write transaction), each
   with the time one query holds one database vCPU. An unindexed scan names
