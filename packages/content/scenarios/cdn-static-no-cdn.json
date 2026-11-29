@@ -1,0 +1,75 @@
+{
+  "name": "Static-heavy noticeboard without a CDN: images eat the app server's threads",
+  "description": "The town noticeboard: an AWS Application Load Balancer in front of one app server (3 Puma threads). Every page view is one rendered page (200 ms) plus 25 images, scripts and stylesheets the app server ships itself through Rails' ActionDispatch::Static (~6.3 ms each, components/server.json). At 4 page views a second (100 static req/s) the server is ~49% busy, nearly half of it shipping files. As the morning rush ramps to 10 page views a second (250 static req/s) it would need ~119% of its 3 threads: its queue fills by ~70 s, it turns away ~16% of requests, pages and images alike, and the rest wait over 2 s. Compare cdn-static-with-cdn.json: same traffic, same server, with a CDN in front of the assets.",
+  "seed": 1,
+  "durationSeconds": 180,
+  "nodes": [
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app",
+      "component": "server",
+      "instances": 1
+    }
+  ],
+  "edges": [
+    {
+      "from": "lb",
+      "to": "app"
+    }
+  ],
+  "clients": [
+    {
+      "id": "pages",
+      "to": "lb",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 4
+          },
+          {
+            "atSeconds": 60,
+            "rps": 10
+          },
+          {
+            "atSeconds": 180,
+            "rps": 10
+          }
+        ]
+      },
+      "mix": {
+        "read": 100
+      },
+      "source": "Page views: a ramp from 4 to 10 per second over a minute (the morning rush on the town noticeboard), each one HTML page the app renders (a read, components/server.json's 200 ms)."
+    },
+    {
+      "id": "assets",
+      "to": "lb",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 100
+          },
+          {
+            "atSeconds": 60,
+            "rps": 250
+          },
+          {
+            "atSeconds": 180,
+            "rps": 250
+          }
+        ]
+      },
+      "mix": {
+        "static": 100
+      },
+      "source": "25 static requests (images, JavaScript, CSS) per page view, rising with the pages from 100 to 250 req/s. The median desktop page makes 76 requests, 3 of them HTML: \"The median desktop page loads 25 images, 22 JavaScript files, 7 CSS, and 3 HTML files, and 76 requests in total\" (HTTP Archive, Web Almanac 2022, Page Weight, https://almanac.httparchive.org/en/2022/page-weight). The browser's own cache answers 65.5% of them (Huang et al., \"An Analysis of Facebook Photo Caching\", SOSP 2013: 65.5% of photo requests hit the browser cache, https://www.cs.princeton.edu/~wlloyd/papers/fb-photo-caching-sosp13.pdf), so 73 × 0.345 ≈ 25 reach the town. Simplification: all from the town's own site, no third-party scripts."
+    }
+  ]
+}

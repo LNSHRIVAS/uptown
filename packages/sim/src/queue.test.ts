@@ -433,7 +433,7 @@ describe("serveQueue with sync calls", () => {
     return r;
   };
 
-  it("splits timeouts: mid-call = P(wait > T − D) − P(wait > T)", () => {
+  it("times out P(wait > T − D) and still works on all of them", () => {
     const D = 100;
     const r = steady(D);
     expect(r.effectiveServiceMs).toBe(120);
@@ -443,12 +443,10 @@ describe("serveQueue with sync calls", () => {
         : Math.exp(-(limit - r.fifoWaitMs) / r.randomWaitMs);
     const outflow = r.servedRate + r.timedOutRate;
     expect(r.timedOutRate / outflow).toBeCloseTo(exceeds(400 - D), 9);
-    expect(r.abandonedRate / outflow).toBeCloseTo(
-      exceeds(400 - D) - exceeds(400),
-      9,
-    );
-    expect(r.abandonedRate).toBeGreaterThan(0);
-    expect(r.abandonedRate).toBeLessThan(r.timedOutRate);
+    // Those that waited past T itself as well as those that failed mid-call:
+    // the node does not know its client gave up.
+    expect(exceeds(400)).toBeGreaterThan(0);
+    expect(r.abandonedRate).toBe(r.timedOutRate);
   });
 
   it("holds only own work: N = Lq + c·ρ·S/S_eff, and the rest of the busy threads are inCall", () => {
@@ -471,9 +469,10 @@ describe("serveQueue with sync calls", () => {
     expect(r.inSystem).toBeCloseTo(r.queueDepth + 2 * 0.9, 6);
   });
 
-  it("with no downstream nothing fails mid-call", () => {
+  it("with no downstream a timed-out request is still worked on, calling nothing", () => {
     const r = steady(0);
     expect(r.timedOutRate).toBeGreaterThan(0);
-    expect(r.abandonedRate).toBe(0);
+    expect(r.abandonedRate).toBe(r.timedOutRate);
+    expect(r.inCall).toBe(0);
   });
 });

@@ -1,7 +1,9 @@
 import cacheJson from "../data/components/cache.json";
+import cdnJson from "../data/components/cdn.json";
 import databaseJson from "../data/components/database.json";
 import loadBalancerJson from "../data/components/load-balancer.json";
 import queryProfilesJson from "../data/query-profiles.json";
+import queueJson from "../data/components/queue.json";
 import serverJson from "../data/components/server.json";
 import simJson from "../data/sim.json";
 
@@ -75,6 +77,12 @@ export interface ComponentDefaults {
   /** How long a request may wait before it fails as a timeout, in ms. */
   readonly timeoutMs: Sourced<number>;
   /**
+   * Whether requests that waited past timeoutMs are dropped before the
+   * component works on them (rack-timeout's wait_timeout). Absent means
+   * false: it works on every request it takes in, stale or not.
+   */
+  readonly dropStaleRequests?: Sourced<boolean>;
+  /**
    * Whether the component health-checks its downstream targets and routes
    * only to healthy ones (a load balancer). Absent means false.
    */
@@ -94,6 +102,36 @@ export interface ComponentDefaults {
    * a write), so they hold none of its slots. Absent means false.
    */
   readonly aside?: Sourced<boolean>;
+  /**
+   * The request types hitRate applies to ("read", "write", "static").
+   * Absent: reads, as for a cache. A CDN caches static requests.
+   */
+  readonly cachedTypes?: Sourced<readonly string[]>;
+  /**
+   * S for some request types, ms, in place of serviceTimeMs, e.g.
+   * { "static": 6.3 } for an app server shipping a file. Absent: every
+   * type without queries takes serviceTimeMs.
+   */
+  readonly serviceTimeByType?: Sourced<
+    Partial<Record<"read" | "write" | "static", number>>
+  >;
+  /**
+   * Usage cost per million requests the component receives, in US dollars,
+   * on top of its instance hours (a CDN's request fee, a queue's API
+   * calls). Absent means 0.
+   */
+  readonly costPerMillionRequests?: Sourced<number>;
+  /**
+   * A message broker (a queue): accepts at once, holds a backlog and lets
+   * its consumers pull at their own pace. timeoutMs is then the message
+   * retention period. Absent means false.
+   */
+  readonly broker?: Sourced<boolean>;
+  /**
+   * For a broker: the most messages a consumer holds per thread at once
+   * (received, not yet finished).
+   */
+  readonly deliveryBatch?: Sourced<number>;
   /**
    * What the component offers as a data store, for requirement checks: all
    * three or none. Absent means it stores no data (a server, a balancer).
@@ -138,9 +176,13 @@ export const componentDefaults: {
   readonly "load-balancer": ComponentDefaults;
   readonly cache: ComponentDefaults;
   readonly database: ComponentDefaults;
+  readonly cdn: ComponentDefaults;
+  readonly queue: ComponentDefaults;
 } = {
   server: serverJson,
   "load-balancer": loadBalancerJson,
   cache: cacheJson,
   database: databaseJson,
+  cdn: cdnJson,
+  queue: queueJson,
 };

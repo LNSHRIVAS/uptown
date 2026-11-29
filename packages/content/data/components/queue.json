@@ -1,0 +1,36 @@
+{
+  "id": "queue",
+  "name": "Message queue (Amazon SQS)",
+  "serviceTimeMs": {
+    "value": 65,
+    "source": "Time to accept a message (SendMessage): \"Typical latencies for SendMessage, ReceiveMessage, and DeleteMessage API requests are in the tens or low hundreds of milliseconds.\" (Amazon SQS FAQs, https://aws.amazon.com/sqs/faqs/). Measured: \"In all tests, the send latency remained quite low, around 60ms-70ms\" (SoftwareMill, \"Amazon SQS performance and latency\", 2017, m4.2xlarge senders in one region, batches of 10; https://softwaremill.com/amazon-sqs-performance-latency/). Midpoint 65 ms. A producer on an async edge does not wait for it; one on a sync edge waits this long, never for the consumers."
+  },
+  "concurrencyPerInstance": {
+    "value": 100000,
+    "source": "SQS is managed and scales with its load: standard queues \"support a nearly unlimited number of API calls per second, per API action\" (Amazon SQS Developer Guide, Amazon SQS queue types, https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-queue-types.html); SoftwareMill measured 90,361 messages/s sent from 12 nodes (https://softwaremill.com/amazon-sqs-performance-latency/). 100,000 requests in flight stands in for \"unlimited\", so accepting never queues at town scale; not a measured figure."
+  },
+  "costPerInstanceHour": {
+    "value": 0,
+    "source": "SQS has no hourly charge: \"The cost of Amazon SQS is calculated per request, plus data transfer charges\" (Amazon SQS FAQs, https://aws.amazon.com/sqs/faqs/). See costPerMillionRequests."
+  },
+  "costPerMillionRequests": {
+    "value": 1.2,
+    "source": "Amazon SQS standard queues, US East: $0.40 per million requests after the free tier (\"All customers can make 1 million Amazon SQS requests for free each month\"; \"Each 64 KB chunk of a payload is billed as 1 request\"), https://aws.amazon.com/sqs/pricing/. Each message here takes three requests, SendMessage, ReceiveMessage and DeleteMessage, unbatched and under 64 KB (a job's message names the photo, it does not carry it): 3 × $0.40 = $1.20 per million messages. Batching (up to 10 messages per request) would cut it; not modeled, nor the free tier or empty receives."
+  },
+  "queueCapacity": {
+    "value": 10000000,
+    "source": "An SQS queue's backlog has no documented size limit (only in-flight messages, received but not deleted, are capped; Amazon SQS Developer Guide, Amazon SQS message quotas, https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages). Ten million messages stands in for \"unlimited\", far beyond town scale; not a measured figure."
+  },
+  "timeoutMs": {
+    "value": 345600000,
+    "source": "The message retention period: \"By default, a message is retained for 4 days. The minimum is 60 seconds (1 minute). The maximum is 1,209,600 seconds (14 days).\" (Amazon SQS Developer Guide, Amazon SQS message quotas, https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages). 4 days = 345,600,000 ms; an older message is deleted unprocessed."
+  },
+  "broker": {
+    "value": true,
+    "source": "Consumers poll a queue for messages, so each works at its own pace and the backlog waits in the queue: \"Amazon SQS lets you decouple application components so that they run and fail independently\" (Amazon SQS FAQs, https://aws.amazon.com/sqs/faqs/). Its backlog and the age of its oldest message are its standard CloudWatch metrics, ApproximateNumberOfMessagesVisible and ApproximateAgeOfOldestMessage (Amazon SQS Developer Guide, Available CloudWatch metrics for Amazon SQS, https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html)."
+  },
+  "deliveryBatch": {
+    "value": 10,
+    "source": "A consumer receives up to 10 messages per call: \"A single message batch request can include a maximum of 10 messages\" (Amazon SQS Developer Guide, Amazon SQS message quotas, https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages). Each consumer thread keeps one batch received: it holds at most 10 messages per thread, so its own queue stays short and the backlog waits in SQS."
+  }
+}

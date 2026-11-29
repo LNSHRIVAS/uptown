@@ -33,11 +33,21 @@ export {
   sakasegawaWaitMs,
   serveQueue,
   steadyQueueLength,
+  utilizationForOccupancy,
   utilizationForQueueLength,
   type QueueInput,
   type QueueResult,
 } from "./queue";
-export { reportHeader, reportRow } from "./report";
+export { hasJobs, reportHeader, reportRow } from "./report";
+export {
+  addArrivals,
+  backlogCount,
+  expireBefore,
+  oldestAgeMs,
+  pullRate,
+  takeOldest,
+  type ConsumerState,
+} from "./broker";
 export {
   checkRequirements,
   writePathStores,
@@ -45,7 +55,13 @@ export {
   type ServiceRequirements,
   type UnmetRequirement,
 } from "./requirements";
-export { callShares, carries, routeServed, weightOf } from "./routing";
+export {
+  callShares,
+  carries,
+  routeEdges,
+  routeServed,
+  weightOf,
+} from "./routing";
 export {
   parseScenario,
   runScenario,

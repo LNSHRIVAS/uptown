@@ -46,11 +46,13 @@ export function runsAs(profile: QueryProfile, indexed: boolean): QueryProfile {
 
 /**
  * S for one request type, ms: the sum of its queries' times (each count ×
- * its profile's time), else the spec's serviceTimeMs.
+ * its profile's time), else the spec's time for that type
+ * (serviceTimeByType), else its serviceTimeMs.
  */
 export function serviceTimeFor(node: CostedNode, type: RequestType): number {
   const queries = queriesFor(node, type);
-  if (queries === undefined) return node.spec.serviceTimeMs;
+  if (queries === undefined)
+    return node.spec.serviceTimeByType?.[type] ?? node.spec.serviceTimeMs;
   const indexed = node.indexed === true;
   return queries.reduce(
     (sum, q) => sum + q.count * runsAs(q.profile, indexed).serviceTimeMs,

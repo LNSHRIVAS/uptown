@@ -80,6 +80,13 @@ export interface ComponentSpec {
   /** A request that would wait longer than this fails as a timeout, in ms. */
   readonly timeoutMs: number;
   /**
+   * Drop requests that waited past timeoutMs before working on them
+   * (rack-timeout's wait_timeout). Without it (the default) the node works
+   * on every request it takes in, even one its client already gave up on,
+   * and that request's calls go on downstream as abandoned load.
+   */
+  readonly dropStaleRequests?: boolean;
+  /**
    * Whether the node health-checks its downstreams (a load balancer does):
    * it routes only to targets that are up, re-splitting by weight over
    * them, and fails the requests of a type whose targets are all down.
@@ -114,6 +121,38 @@ export interface ComponentSpec {
    * (the default) the node is a sync caller itself (read-through).
    */
   readonly aside?: boolean;
+  /**
+   * The request types the node's hit rate applies to (default: reads, as
+   * for a cache). A CDN answers static requests at the edge instead.
+   */
+  readonly cachedTypes?: readonly RequestType[];
+  /**
+   * S for a request type, ms, in place of serviceTimeMs for each type it
+   * names (an app server ships a static file much faster than it renders a
+   * page). Queries, where a type has them, take precedence.
+   */
+  readonly serviceTimeByType?: Partial<Record<RequestType, number>>;
+  /**
+   * Usage cost per million requests the node receives, on top of its
+   * instance hours (a CDN's request fee, a queue's API calls). Absent: 0.
+   */
+  readonly costPerMillionRequests?: number;
+  /**
+   * A message broker (a queue): it accepts what reaches it at once, holds it
+   * as a backlog and lets its consumers (the nodes behind it) pull work at
+   * their own pace, so a slow consumer grows the backlog instead of slowing
+   * or failing the producers. What reaches it ends there as a request (the
+   * enqueue is the answer) and goes on as a job. See CLAUDE.md, "Message
+   * queue". timeoutMs is the message retention period: a message older than
+   * that is deleted unprocessed, as a job error.
+   */
+  readonly broker?: boolean;
+  /**
+   * For a broker: the most messages a consumer holds per server (thread) at
+   * once, received but not finished (SQS receives up to 10 per call). The
+   * pull keeps each consumer's occupancy at servers × deliveryBatch.
+   */
+  readonly deliveryBatch?: number;
 }
 
 /**
@@ -266,12 +305,37 @@ export interface Sim {
    */
   readonly abandoned: Readonly<Record<string, TrafficMix>>;
   /**
+   * Jobs at each node (waiting or in its own work), by request type, keyed
+   * by node id: work that no user is waiting on any more, because the
+   * request that caused it was answered when it was handed along an async
+   * edge or accepted by a broker. A broker's backlog is its jobs. Kept apart
+   * from `queues`, so the books balance for each: jobs enqueued = jobs
+   * completed + job errors + change in the jobs here.
+   */
+  readonly jobs: Readonly<Record<string, TrafficMix>>;
+  /**
+   * When the messages in each broker's backlog arrived, oldest first, keyed
+   * by node id (empty for other nodes): the age of the oldest message comes
+   * from it, and messages past the retention period expire from its head.
+   */
+  readonly messageArrivals: Readonly<Record<string, readonly ArrivalBucket[]>>;
+  /**
    * R: the mean time a sync call to each node held its caller during the
    * last tick, ms, keyed by node id. Callers read it on the next tick (the
    * one-tick lag, see CLAUDE.md), because topological order serves them
    * before their downstreams. Starts at each node's own service time.
    */
   readonly responseMs: Readonly<Record<string, number>>;
+}
+
+/**
+ * Messages that reached a broker over one stretch of time, spread evenly
+ * over it: `count` of them arrived between fromSeconds and toSeconds.
+ */
+export interface ArrivalBucket {
+  readonly fromSeconds: number;
+  readonly toSeconds: number;
+  readonly count: number;
 }
 
 /** One node's metrics for one tick. */
@@ -281,20 +345,40 @@ export interface NodeMetrics {
   readonly down: boolean;
   /** λ: total inbound rate, req/s, abandoned load included. */
   readonly arrivalRate: number;
-  /** Rate of live requests that finished this node's own work in time and were handed downstream (or completed here), req/s. */
+  /**
+   * Rate of live requests and jobs that finished this node's own work in
+   * time and were handed downstream (or completed here), req/s.
+   */
   readonly servedRate: number;
   /**
-   * Rate of live requests whose path ended at this node, req/s: those it
-   * answered itself (cache hits) and those of types no edge accepts. The
-   * rest of servedRate went on downstream.
+   * Rate of live requests and jobs whose path ended at this node, req/s:
+   * those it answered itself (cache hits), those of types no edge accepts,
+   * and requests answered because their work went on as a job (handed
+   * along an async edge, or accepted by a broker). The rest of servedRate
+   * went on downstream.
    */
   readonly completedRate: number;
   /**
-   * Rate of live requests that failed at this node, req/s: dropped, timed
-   * out in the queue, or timed out mid-call (the node gave up while its
-   * sync calls were still running; those calls go on as abandoned load).
+   * Rate of live requests and jobs that failed at this node, req/s:
+   * dropped, timed out in the queue, timed out mid-call (the node gave up
+   * while its sync calls were still running; those calls go on as
+   * abandoned load), or, at a broker, expired past the retention period.
    */
   readonly errorRate: number;
+  /** The part of errorRate that were jobs, req/s. */
+  readonly jobErrorRate: number;
+  /** The part of completedRate that were jobs finishing their work, req/s. */
+  readonly jobCompletedRate: number;
+  /**
+   * Rate of live requests this node turned into jobs, req/s: answered here
+   * and handed on along its async edges, or, at a broker, accepted.
+   */
+  readonly enqueuedRate: number;
+  /**
+   * The age of the oldest message in a broker's backlog, ms (0 when it is
+   * empty, and for every other node): how far behind its consumers are.
+   */
+  readonly oldestMessageAgeMs: number;
   /**
    * Rate of abandoned requests this node's servers worked on (served or
    * timed out), req/s: work for requests whose caller already gave up.
@@ -309,13 +393,16 @@ export interface NodeMetrics {
   readonly downstreamErrorRate: number;
   /** ρ = λ / capacity, with capacity = c × 1000 / S_eff. Can exceed 1 when overloaded. */
   readonly utilization: number;
-  /** Requests waiting (not in service) in this node's queue. Never above queueCapacity. */
+  /**
+   * Requests waiting (not in service) in this node's queue. Never above
+   * queueCapacity. For a broker, its backlog: messages not yet delivered.
+   */
   readonly queueDepth: number;
   /** Median response time, ms, including the time spent in sync calls (S_eff). */
   readonly p50Ms: number;
   /** 99th percentile response time, ms, including the time spent in sync calls (S_eff). */
   readonly p99Ms: number;
-  /** Running cost of this node's instances, per hour. */
+  /** Running cost of this node, per hour: its instances, plus its requests at costPerMillionRequests. */
   readonly costPerHour: number;
   /**
    * D: mean time a request here spends waiting on sync calls, ms. Weighted
@@ -355,7 +442,11 @@ export interface NodeMetrics {
  * worst such path's, so a slow minority path still shows in the tail.
  */
 export interface SystemTotals {
-  /** Load arriving from outside (clients, the town), req/s. */
+  /**
+   * Load arriving from outside (clients, the town), req/s. A request is
+   * answered (throughput) when its path ends, or when its work goes on as
+   * a job (an async edge, a broker): the jobs are counted under `jobs`.
+   */
   readonly offeredRate: number;
   /** Requests that finished their whole path successfully, req/s. */
   readonly throughput: number;
@@ -371,6 +462,22 @@ export interface SystemTotals {
   readonly costPerHour: number;
   /** Total running cost, per month (costPerHour × hours per month from @uptown/content). */
   readonly costPerMonth: number;
+  /** Background work: jobs, which no user waits on (see Sim.jobs). */
+  readonly jobs: JobTotals;
+}
+
+/** System-wide totals for jobs over one tick. Conserved: enqueued = completed + errors + change in jobs held. */
+export interface JobTotals {
+  /** Requests turned into jobs, req/s. */
+  readonly enqueuedRate: number;
+  /** Jobs that finished their whole path, req/s. */
+  readonly completedRate: number;
+  /** Jobs that failed anywhere (dropped, timed out, expired), req/s. */
+  readonly errorRate: number;
+  /** Jobs held anywhere at the end of the tick (broker backlogs and consumers' work in progress). */
+  readonly inSystem: number;
+  /** The oldest message's age over all brokers, ms. */
+  readonly oldestMessageAgeMs: number;
 }
 
 /** The immutable result of one tick. Everything the player sees derives from these. */

@@ -180,7 +180,9 @@ describe("steady state matches the sequential model", () => {
     });
   }
 
-  it("callers that time out mid-call waste the same downstream work", () => {
+  // Every request that times out at the app still calls the db (CLAUDE.md,
+  // Stale requests), so the db's wasted work equals the app's timeouts.
+  it("callers that time out waste the same downstream work", () => {
     const impatient: ComponentSpec = {
       ...app,
       concurrencyPerInstance: 8,
@@ -200,19 +202,19 @@ describe("steady state matches the sequential model", () => {
       edges: [{ from: "app", to: "db" }],
     };
     const s = runFor(t, 3_000, [
-      { to: "app", rates: { read: 36 } },
+      { to: "app", rates: { read: 34 } },
     ]).snapshots.at(-1)!;
     const a = metrics(s, "app");
     const d = metrics(s, "db");
-    close(s.totals.throughput, 30.219744657638156, "throughput");
-    close(a.errorRate, 5.780255342361856, "app.errorRate");
-    close(a.utilization, 0.8990038748975775, "app.utilization");
-    close(a.queueDepth, 6.302635872220415, "app.queueDepth");
+    close(s.totals.throughput, 32.26016121054352, "throughput");
+    close(a.errorRate, 1.7398387894564746, "app.errorRate");
+    close(a.utilization, 0.8571688510308103, "app.utilization");
+    close(a.queueDepth, 3.64084150592047, "app.queueDepth");
     close(a.p99Ms, 520, "app.p99");
-    close(a.responseMs, 374.85185753891756, "app.responseMs");
-    close(d.wastedRate, 3.710209013176215, "db.wastedRate");
-    close(d.utilization, 0.8482488417703593, "db.utilization");
-    close(d.queueDepth, 4.403383204189084, "db.queueDepth");
-    close(d.responseMs, 179.77863886612835, "db.responseMs");
+    close(a.responseMs, 308.77036218138096, "app.responseMs");
+    close(d.wastedRate, 1.7398387894564749, "db.wastedRate");
+    close(d.utilization, 0.85, "db.utilization");
+    close(d.queueDepth, 4.477350808246483, "db.queueDepth");
+    close(d.responseMs, 181.68678847783772, "db.responseMs");
   });
 });

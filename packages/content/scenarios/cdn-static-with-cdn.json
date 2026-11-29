@@ -1,0 +1,83 @@
+{
+  "name": "Static-heavy noticeboard with a CDN: the edge answers the images",
+  "description": "The same noticeboard and morning rush as cdn-static-no-cdn.json, with Amazon CloudFront in front of the static assets (the app's asset host): the browsers fetch images, scripts and stylesheets from the CDN, which answers 95% of them from its edge cache in ~1 ms (components/cdn.json) and forwards the misses to the app through the load balancer. At 10 page views a second the app server ships only ~12.5 files a second instead of 250 and stays ~70% busy, nothing fails, and the p99 stays ~330 ms (a rendered page). The catch is the bill: CloudFront charges $1 per million HTTPS requests, so 250 static req/s is ~$650 a month against the app server's $25 (data transfer, $0.085 per GB, and the free tier not counted). A second app server ($25) would also have carried the load; the CDN's win at town scale is the app's threads and the images' latency, not cost.",
+  "seed": 1,
+  "durationSeconds": 180,
+  "nodes": [
+    {
+      "id": "cdn",
+      "component": "cdn"
+    },
+    {
+      "id": "lb",
+      "component": "load-balancer"
+    },
+    {
+      "id": "app",
+      "component": "server",
+      "instances": 1
+    }
+  ],
+  "edges": [
+    {
+      "from": "cdn",
+      "to": "lb"
+    },
+    {
+      "from": "lb",
+      "to": "app"
+    }
+  ],
+  "clients": [
+    {
+      "id": "pages",
+      "to": "lb",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 4
+          },
+          {
+            "atSeconds": 60,
+            "rps": 10
+          },
+          {
+            "atSeconds": 180,
+            "rps": 10
+          }
+        ]
+      },
+      "mix": {
+        "read": 100
+      },
+      "source": "Page views: a ramp from 4 to 10 per second over a minute (the morning rush on the town noticeboard), each one HTML page the app renders (a read, components/server.json's 200 ms)."
+    },
+    {
+      "id": "assets",
+      "to": "cdn",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          {
+            "atSeconds": 0,
+            "rps": 100
+          },
+          {
+            "atSeconds": 60,
+            "rps": 250
+          },
+          {
+            "atSeconds": 180,
+            "rps": 250
+          }
+        ]
+      },
+      "mix": {
+        "static": 100
+      },
+      "source": "25 static requests (images, JavaScript, CSS) per page view, rising with the pages from 100 to 250 req/s. The median desktop page makes 76 requests, 3 of them HTML: \"The median desktop page loads 25 images, 22 JavaScript files, 7 CSS, and 3 HTML files, and 76 requests in total\" (HTTP Archive, Web Almanac 2022, Page Weight, https://almanac.httparchive.org/en/2022/page-weight). The browser's own cache answers 65.5% of them (Huang et al., \"An Analysis of Facebook Photo Caching\", SOSP 2013: 65.5% of photo requests hit the browser cache, https://www.cs.princeton.edu/~wlloyd/papers/fb-photo-caching-sosp13.pdf), so 73 × 0.345 ≈ 25 reach the town. Simplification: all from the town's own site, no third-party scripts."
+    }
+  ]
+}

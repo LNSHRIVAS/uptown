@@ -71,18 +71,25 @@ pnpm --filter @uptown/sim scenario packages/content/scenarios/database-write-hea
 pnpm --filter @uptown/sim scenario packages/content/scenarios/missing-index.json
 # several files run one after another, e.g. before and after a cache:
 pnpm --filter @uptown/sim scenario packages/content/scenarios/database-cascade.json packages/content/scenarios/database-cascade-cache.json
+pnpm --filter @uptown/sim scenario packages/content/scenarios/cdn-static-no-cdn.json packages/content/scenarios/cdn-static-with-cdn.json
+pnpm --filter @uptown/sim scenario packages/content/scenarios/uploads-sync.json packages/content/scenarios/uploads-sync-rack-timeout.json packages/content/scenarios/uploads-queue.json
 ```
 
-| Scenario                      | What it shows                                                                                                                                              |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                                                                |
-| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                                                         |
-| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back                                          |
-| `database-cascade`            | three groups of 2 app servers saturate at ~70 req/s because each request waits on a database running heavy aggregate reports (~75% busy, ~50 ms)           |
-| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~7%, nothing fails                                                 |
-| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns                                    |
-| `database-write-heavy`        | payday deposits (a transaction plus a ledger report each) fill one database; the app servers run out of threads, though the same load as lookups would fit |
-| `missing-index`               | the bakery's order history page scans a 550,000-row table without an index and melts the site at 35 req/s; adding the index at 120 s makes it calm         |
+| Scenario                      | What it shows                                                                                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `single-server-ok`            | one server at 60%: latency near the service time, no errors                                                                                                                                       |
+| `single-server-melts`         | traffic ramps past capacity: the queue fills and goodput collapses                                                                                                                                |
+| `load-balancer-three-servers` | a load balancer spreads load evenly over three servers; one goes down, the other two overload, then it comes back                                                                                 |
+| `database-cascade`            | three groups of 2 app servers saturate at ~70 req/s because each request waits on a database running heavy aggregate reports (~75% busy, ~50 ms)                                                  |
+| `database-cascade-cache`      | the same with a cache in front of the database: 93% of reads hit, the database drops to ~7%, nothing fails                                                                                        |
+| `database-cascade-cache-down` | the cached setup with the cache down at peak: every read goes to the database and the servers saturate until it returns                                                                           |
+| `database-write-heavy`        | payday deposits (a transaction plus a ledger report each) fill one database; the app servers run out of threads, though the same load as lookups would fit                                        |
+| `missing-index`               | the bakery's order history page scans a 550,000-row table without an index and melts the site at 35 req/s; adding the index at 120 s makes it calm                                                |
+| `cdn-static-no-cdn`           | the noticeboard's morning rush: 25 images, scripts and stylesheets per page view, shipped by one app server, push it to ~119% and ~16% of requests fail                                           |
+| `cdn-static-with-cdn`         | the same with CloudFront in front of the assets: 95% hit at the edge, the app stays ~70% busy, nothing fails, but the requests cost ~$650 a month                                                 |
+| `uploads-sync`                | a burst of festival photo uploads resized while the upload waits: the app runs out of threads and browsing fails too, while the resizers stay busy on uploads whose citizens already got an error |
+| `uploads-sync-rack-timeout`   | the same with rack-timeout dropping requests that waited past 30 s: the outage is no shorter to start but the site is back ~45 s sooner                                                           |
+| `uploads-queue`               | the same burst through SQS: uploads answer in ~200 ms, the backlog peaks near 1,000 photos (oldest ~4½ min) and drains by ~480 s; nothing fails                                                   |
 
 Scenario paths are relative to the repo root. (The runner resolves the path
 against the directory you invoked pnpm from, so run it from the root.)
@@ -98,6 +105,9 @@ The columns:
 | `err%`         | share of finished requests that failed                      |
 | `p50 ms`       | end-to-end median latency of successful requests            |
 | `p99 ms`       | end-to-end 99th percentile latency of successful requests   |
+| `jobs/s`       | background jobs finished, per second (scenarios with jobs)  |
+| `backlog`      | jobs held: queue backlogs plus work in progress             |
+| `age s`        | age of the oldest message waiting in a queue, seconds       |
 | `$/month`      | running cost of all nodes per month                         |
 | `util` (node)  | utilization ρ = arrival rate / capacity; can exceed 100%    |
 | `queue` (node) | requests waiting (not in service) at the node               |
@@ -136,6 +146,13 @@ queue is filling, requests are still waiting and count in neither.
         scan, write transaction) apart from vCPU parallelism and the
         PgBouncer pool; an index setting; scenarios back at town scale and a
         missing-index scenario.
+  - [x] CDN (CloudFront): edge hits for static requests, misses to the
+        origin, billed per request; static files cost an app server
+        capacity. Before/after scenarios on a static-heavy noticeboard.
+  - [x] Message queue (SQS): async edges answer at the caller and hand the
+        work on as jobs; the queue holds a backlog that consumers pull at
+        their own pace, with backlog and oldest-message age as metrics.
+        Festival photo-upload scenarios, synchronous and through a queue.
 - **M3. Data center view:** `packages/game` (Vite + React + R3F), sim in a Web
   Worker via Comlink, Zustand, place and wire components, engineer metrics
   panel.

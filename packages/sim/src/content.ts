@@ -12,6 +12,7 @@ import {
   type Consistency,
   type QueryMix,
   type QueryProfile,
+  type RequestType,
 } from "./types";
 
 /** Thrown when content names a query profile that does not exist. */
@@ -88,7 +89,47 @@ export function componentSpecFromContent(
     hitRate: defaults.hitRate?.value ?? 0,
     failOpen: defaults.failOpen?.value ?? false,
     aside: defaults.aside?.value ?? false,
+    dropStaleRequests: defaults.dropStaleRequests?.value ?? false,
+    ...(defaults.cachedTypes === undefined
+      ? {}
+      : { cachedTypes: requestTypes(defaults.cachedTypes.value, defaults.id) }),
+    ...(defaults.serviceTimeByType === undefined
+      ? {}
+      : {
+          serviceTimeByType: Object.freeze(
+            Object.fromEntries(
+              Object.entries(defaults.serviceTimeByType.value).map(
+                ([type, ms]) => [requestTypes([type], defaults.id)[0], ms],
+              ),
+            ),
+          ) as ComponentSpec["serviceTimeByType"],
+        }),
+    ...(defaults.costPerMillionRequests === undefined
+      ? {}
+      : { costPerMillionRequests: defaults.costPerMillionRequests.value }),
+    ...(defaults.broker === undefined ? {} : { broker: defaults.broker.value }),
+    ...(defaults.deliveryBatch === undefined
+      ? {}
+      : { deliveryBatch: defaults.deliveryBatch.value }),
   });
+}
+
+/** Checks a list of request type names. Throws ContentError for an unknown one. */
+function requestTypes(
+  names: readonly string[],
+  componentId: string,
+): readonly RequestType[] {
+  return Object.freeze(
+    names.map((name) => {
+      const type = REQUEST_TYPES.find((t) => t === name);
+      if (type === undefined) {
+        throw new ContentError(
+          `Component "${componentId}" names unknown request type "${name}"; expected one of ${REQUEST_TYPES.join(", ")}`,
+        );
+      }
+      return type;
+    }),
+  );
 }
 
 /**

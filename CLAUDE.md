@@ -54,9 +54,10 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - **Outcome routing**: before the type split, a node can split its served
   traffic by outcome. A node with a hit rate h (`NodeInstance.hitRate`,
   else its component's `hitRate`, default 0) answers that share of the
-  reads it serves itself: they complete there (`completedRate`). The misses
-  (1 − h) of reads and every write and static request are routed on as
-  above. Hits call nothing, so the call shares and D count only the rest:
+  requests it serves of its cached types itself (`ComponentSpec.cachedTypes`,
+  default reads; the CDN's are static requests): they complete there
+  (`completedRate`). The misses (1 − h) and every other type are routed on
+  as above. Hits call nothing, so the call shares and D count only the rest:
   a cache's D is (miss share) × R of what is behind it, and its callers see
   R_cache ≈ S_cache + that. The hit rate is a plain input for now (a
   sourced default and range in the cache's content); later it will follow
@@ -155,8 +156,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     occupancy, (own work + inCall) / c. inCall is thread occupancy, not a
     copy of the request. When D changes, N carries over and maps to a new
     ρe; own work keeps draining at its rate. Every request leaving own work
-    is taken to hold its thread for D, including one that timed out in the
-    queue (the same simplification as for its share of S_eff)
+    holds its thread for D, including one that timed out in the queue:
+    the node still works on it and makes its calls (see stale requests)
   - the response a caller sees from node j is
     R_j = (1 − dropShare_j) × (S_eff,j + min(Wq_j, T_j)): dropped calls are
     rejected at once (fail fast), the rest hold the caller for S_eff plus
@@ -177,35 +178,109 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     fail_j = own_j + (1 − own_j) × Σ_sync f_e × fail_to(e). System totals
     count each failure once, where it happened, so requests are conserved:
     offered = throughput + errors + change in ΣN (inCall is not in ΣN)
-  - abandoned calls: with D fixed, a request whose wait passes T fails in
-    the caller's queue and never calls; one with T − D < wait ≤ T fails
-    *mid-call*, P(wait > T − D) − P(wait > T): the caller counts it as an
-    error, but the downstream still does the work. That share goes on
-    along the caller's sync edges as *abandoned* load, a separate class in
+  - stale requests and abandoned calls: with D fixed, a request whose wait
+    passes T − D fails, P(wait > T − D): its client counts it as an error,
+    once, at this node. But the node still works on it, whether it waited
+    past T itself or failed mid-call (T − D < wait ≤ T), because it does
+    not know its client gave up: Heroku's router answers H12 after 30 s
+    and "your application will continue to work on the request" (Heroku
+    Dev Center, Request Timeout). So it takes S and its thread for S_eff,
+    the time the capacity already charges it, and its calls go on along
+    the node's edges as *abandoned* load, a separate class in
     the flow (`Sim.abandoned`, by type, beside the live `Sim.queues`). It
     takes capacity and queue space like any request and moves on through
     further edges when served, but it never counts as throughput and its
     drops or timeouts are not counted again. Each node reports the
-    abandoned work its servers did as `wastedRate`. Conservation counts
+    abandoned work its servers did as `wastedRate`. With
+    `dropStaleRequests` (rack-timeout's wait_timeout, off by default: a
+    player upgrade) a node drops a request that waited past T before
+    working on it. The flow models that as a queue bounded in time: it
+    holds at most what can start within T, c × T / S_eff (at least one
+    slot), and what does not fit is turned away at no cost, as a drop
+    (the same rates as dropping it at the head when found stale; the
+    client is told at once here, though really it waited T). Stale
+    requests then never reach the downstreams, and the backlog left after
+    an overload is at most T deep, so it recovers sooner. Conservation counts
     live requests only: offered = throughput + errors + change in live ΣN
   - async edges do not hold the thread, add nothing to D and their failures
-    are not the caller's. Their traffic is otherwise accounted as today;
-    fire-and-forget completion comes with the queue component
+    are not the caller's (see "Async edges and jobs")
   - simplifications: D is the downstream's *mean* response, taken as
     fixed (no spread), so a caller whose D crosses its timeout flips from
-    passing to failing sharply (see Known issues for what this does with
-    the one-tick lag); dropped calls fail fast, whereas a full Linux listen
+    passing to failing sharply; dropped calls fail fast, whereas a full Linux listen
     backlog silently drops SYNs and the client retries for seconds
+- **Async edges and jobs**: a live request routed along an async edge is
+  *answered* at the caller: it counts as throughput there (`completedRate`,
+  `enqueuedRate`) and its end-to-end latency ends with the caller's own
+  part, so an async downstream never adds to the caller's latency. Its
+  work goes on downstream as a *job*, a third class in the flow beside
+  live and abandoned (`Sim.jobs`, by type). Jobs take capacity and queue
+  space like any request and move on along every edge; they count in a
+  node's servedRate, errorRate and completedRate (with the job parts in
+  `jobErrorRate`, `jobCompletedRate`), but never in the system's
+  throughput or errorRate. `SystemTotals.jobs` has their own books
+  {enqueuedRate, completedRate, errorRate, inSystem, oldestMessageAgeMs},
+  conserved apart: enqueued = completed + job errors + change in jobs
+  held. Jobs carry no end-to-end latency (no user waits on them); a
+  broker's oldest-message age says how far behind they are.
+  Simplification: a failed job is not retried (SQS would make it visible
+  again after the visibility timeout, and a dead-letter queue after
+  maxReceiveCount).
+- **Message queue** (`components/queue.json`, Amazon SQS standard queue;
+  `broker.ts`): a node whose spec has `broker` accepts what reaches it at
+  once (S = SendMessage, ~65 ms, which a sync caller waits for and an
+  async one does not; its capacity is a stand-in for "unlimited") and
+  holds it as a backlog, its jobs. A live request that reaches it (a sync
+  edge) is answered there; abandoned ones are enqueued as jobs too, since
+  the message was sent. Its consumers *pull*: each tick the broker
+  delivers to each consumer (the node behind each edge, in proportion to
+  their pulls) the rate that brings what the consumer holds to servers ×
+  `deliveryBatch` (SQS receives up to 10 per call), from the consumer's
+  state at the start of the tick (`pullRate`: with the consumer's
+  backward-Euler step that lands it exactly on the target). So a consumer
+  runs near full utilization (≈ 97% for 3 threads holding 10 each; the
+  flow model's M/M/c stands in for the received-but-not-started messages)
+  while the backlog waits at the broker, and a slow consumer grows the
+  backlog instead of slowing or failing the producers. A consumer's
+  waiting room is servers × deliveryBatch (it can hold no more), so its
+  queue wait is nearly FIFO and never fluctuates past that. The broker's
+  backlog is FIFO: `Sim.messageArrivals` keeps when its messages arrived
+  (one bucket per simulated second, spread evenly), so the age of the
+  oldest message (`oldestMessageAgeMs`, SQS's ApproximateAgeOfOldestMessage)
+  is exact to the flow, and messages older than the retention period
+  (timeoutMs, 4 days) expire from the head as job errors. A down consumer
+  pulls nothing (the messages wait); a down broker refuses new messages
+  but keeps its backlog (SQS is durable) and delivers nothing. Its
+  consumers' failures are not its callers' (decoupled). Simplifications:
+  one FIFO over all types, delivered in the backlog's mix; the pull does
+  not count traffic reaching a consumer from elsewhere in the same tick;
+  consumers should sit directly behind the broker (a load balancer in
+  between would take everything and push it on).
+- **CDN** (`components/cdn.json`, Amazon CloudFront in front of the static
+  assets): a sync caller (a reverse proxy) with a hit rate for static
+  requests (`cachedTypes`: static), 95% by default (58%–99%), that answers
+  a hit in ~1 ms at the edge and forwards misses and every other type to
+  its origin, holding the connection for them. Its D is (miss share) ×
+  R_origin. Like the load balancer, its capacity is a stand-in for
+  "unlimited". Static requests that reach an app server cost it capacity:
+  the server ships a file in ~6.3 ms (`serviceTimeByType`, Rails'
+  ActionDispatch::Static), against 200 ms for a page.
+- **Usage cost**: a component may bill per request
+  (`costPerMillionRequests`, the CDN's request fee, the queue's three API
+  calls per message) on top of its instance hours: cost/h = instances ×
+  costPerInstanceHour + λ × 3600 × price / 10^6, on the requests it
+  accepts. Data transfer (per GB) is not modeled.
 - **Queue state**: each node's N (by request type: requests waiting or in
   its own work, not those in a sync call) is carried in `Sim.queues` between
   ticks as plain immutable data, so overload builds up over time and drains
   afterwards.
 - **Snapshot** per tick: per-node {down, arrivalRate, servedRate,
-  completedRate, errorRate,
-  downstreamErrorRate, wastedRate, utilization, queueDepth, p50, p99, cost,
+  completedRate, errorRate, jobErrorRate, jobCompletedRate, enqueuedRate,
+  downstreamErrorRate, wastedRate, utilization, queueDepth (a broker's
+  backlog), oldestMessageAgeMs, p50, p99, cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R), inCall
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
-  throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
+  throughput, errorRate, errorFraction, p50, p99, cost per hour and month,
+  jobs}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
   spends in sync calls; the path counts each node's own part (p − D) so
@@ -239,7 +314,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   rate. This is the player's "add an index" later.
 - **Service time by request type**: a node's S is the mean over the
   requests at it this tick, by type: S_mix = Σ_t n_t × S_t / Σ_t n_t,
-  with S_t from its queries (`serviceTimeFor`) and n_t its carried N plus
+  with S_t from its queries (`serviceTimeFor`), else the component's time
+  for that type (`serviceTimeByType`, e.g. an app server's static file),
+  else serviceTimeMs, and n_t its carried N plus
   this tick's arrivals, live and abandoned alike (`mixServiceTimeMs`).
   S_mix is used wherever S is: capacity c × 1000 / (S_mix + D), ρ,
   Sakasegawa, the N ↔ ρe mapping and the latency percentiles. Because n
@@ -297,23 +374,12 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   `reason`. A node may set its own `hitRate` the same way
   (`{"value": 0.9, "reason": "..."}`), its `queries`
   (`{"read": {"counts": {"pk-lookup": 0.6, "unindexed-scan": 0.8},
-  "reason": "..."}}`) and `indexed`. Edges take `filter`, `mode` and
+  "reason": "..."}}`), `indexed` and `dropStaleRequests`. Edges take `filter`, `mode` and
   `weight`; `events` mark nodes down or up, or add or drop their indexes,
-  at a time.
+  at a time. The CLI adds job columns (jobs/s, backlog, age s) when a
+  scenario has an async edge or a broker.
 
 ## Known issues
-
-- **Period-2 flicker deep in overload.** D is a fixed mean read with a
-  one-tick lag, so a caller whose queue wait is nearly FIFO and close to
-  T − D can alternate every tick: one tick it serves and loads its
-  downstream, which raises R; the next its requests all time out in the
-  queue and never call, which lowers R again. The average is plausible,
-  the per-tick values are not. Example: an app (8 threads, S = 20 ms,
-  T = 1 s, queue 50) calling a database (2 threads, S = 50 ms) at 80 req/s
-  alternates between ~0 and ~63 req/s served (mean 31). Two-phase callers
-  did not change it. None of the shipped scenarios shows it. Possible
-  fixes: model the downstream time as random (smooths the timeout cliff)
-  or damp R.
 
 - **Timeouts see only the mean downstream time.** A node checks its
   timeout against D, the *mean* over all of its calls, so a slow path can

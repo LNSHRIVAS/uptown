@@ -18,18 +18,42 @@ const SYSTEM_COLUMNS: readonly Column[] = [
   { header: "p99 ms", width: 8 },
   { header: "$/month", width: 8 },
 ];
+// Shown when the topology has background jobs (an async edge or a broker).
+const JOB_COLUMNS: readonly Column[] = [
+  { header: "jobs/s", width: 7 },
+  { header: "backlog", width: 8 },
+  { header: "age s", width: 6 },
+];
 const NODE_COLUMNS: readonly Column[] = [
   { header: "util", width: 6 },
   { header: "queue", width: 6 },
 ];
 const SEPARATOR = " │ ";
 const PERCENT = 100;
+const MS_PER_SECOND = 1_000;
 
-/** The table's header lines: a row of node names over their columns, then column names. */
-export function reportHeader(topology: Topology): string {
-  const system = SYSTEM_COLUMNS.map((c) => c.header.padStart(c.width)).join(
-    " ",
+/** Whether a topology makes background jobs: an async edge or a broker. */
+export function hasJobs(topology: Topology): boolean {
+  return (
+    topology.edges.some((e) => e.mode === "async") ||
+    topology.nodes.some((n) => n.spec.broker === true)
   );
+}
+
+function systemColumns(jobs: boolean): readonly Column[] {
+  return jobs ? [...SYSTEM_COLUMNS, ...JOB_COLUMNS] : SYSTEM_COLUMNS;
+}
+
+/**
+ * The table's header lines: a row of node names over their columns, then
+ * column names. A topology with jobs (hasJobs) adds the job columns: jobs
+ * completed per second, jobs held (broker backlogs and work in progress)
+ * and the oldest message's age.
+ */
+export function reportHeader(topology: Topology): string {
+  const system = systemColumns(hasJobs(topology))
+    .map((c) => c.header.padStart(c.width))
+    .join(" ");
   const nodeWidth = NODE_COLUMNS.reduce((w, c) => w + c.width + 1, -1);
   const names = [
     " ".repeat(system.length),
@@ -44,8 +68,11 @@ export function reportHeader(topology: Topology): string {
   return `${names}\n${columns}`;
 }
 
-/** One row: system totals, then each node's utilization and queue depth. */
-export function reportRow(snapshot: Snapshot): string {
+/**
+ * One row: system totals, then each node's utilization and queue depth (a
+ * broker's backlog). `jobs` adds the job columns, as for reportHeader.
+ */
+export function reportRow(snapshot: Snapshot, jobs = false): string {
   const { totals } = snapshot;
   const nothingDone = totals.throughput === 0;
   const system = [
@@ -57,8 +84,15 @@ export function reportRow(snapshot: Snapshot): string {
     nothingDone ? "—" : fixed(totals.p50Ms, 0),
     nothingDone ? "—" : fixed(totals.p99Ms, 0),
     fixed(totals.costPerMonth, 2),
+    ...(jobs
+      ? [
+          fixed(totals.jobs.completedRate, 1),
+          fixed(totals.jobs.inSystem, 0),
+          fixed(totals.jobs.oldestMessageAgeMs / MS_PER_SECOND, 0),
+        ]
+      : []),
   ]
-    .map((cell, i) => cell.padStart(SYSTEM_COLUMNS[i]!.width))
+    .map((cell, i) => cell.padStart(systemColumns(jobs)[i]!.width))
     .join(" ");
   const nodes = snapshot.nodes.map((n) =>
     (n.down

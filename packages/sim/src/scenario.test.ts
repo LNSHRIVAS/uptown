@@ -28,6 +28,25 @@ describe("parseScenario", () => {
     expect(scenario.clients[0]?.rate).toEqual({ kind: "constant", rps: 9 });
   });
 
+  it("reads a node's dropStaleRequests, which defaults to the component's (off)", () => {
+    const scenario = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "app", component: "server", dropStaleRequests: true },
+        { id: "app2", component: "server" },
+      ],
+      clients: [{ ...ok.clients[0], to: "app" }],
+    });
+    expect(scenario.topology.nodes[0]?.spec.dropStaleRequests).toBe(true);
+    expect(scenario.topology.nodes[1]?.spec.dropStaleRequests).toBe(false);
+    expect(() =>
+      parseScenario({
+        ...ok,
+        nodes: [{ id: "app", component: "server", dropStaleRequests: "yes" }],
+      }),
+    ).toThrow(ScenarioError);
+  });
+
   it("reads an edge's mode, which defaults to sync", () => {
     const scenario = parseScenario({
       ...ok,
