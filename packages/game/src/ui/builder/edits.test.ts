@@ -5,6 +5,7 @@ import { DOOR, type Design } from "../../worker-api";
 import {
   addPiece,
   BUILD_ROOM,
+  buildRoom,
   commit,
   connect,
   designMap,
@@ -71,23 +72,39 @@ describe("placing pieces", () => {
     expect(isFree(empty, DOOR_TILE)).toBe(false);
     expect(isFree(empty, { u: 100, v: 0 })).toBe(false);
     expect(nearestFree(empty, { u: 100, v: 0 })!.u).toBe(
-      BUILD_ROOM.maxU - BUILD_ROOM.margin,
+      BUILD_ROOM.smallest.maxU - BUILD_ROOM.margin,
     );
+  });
+
+  it("sizes the room to what stands in it: small when empty, growing as pieces near its edges", () => {
+    expect(buildRoom(empty)).toEqual({ minU: -1, maxU: 7, minV: -3, maxV: 3 });
+    // A piece by the far edge grows the room past it.
+    const far = done(addPiece(empty, "server", "small", { u: 6, v: 2 }));
+    expect(buildRoom(far)).toEqual({ minU: -1, maxU: 9, minV: -3, maxV: 5 });
+    // So the next piece can go further, and the room grows again.
+    const further = done(addPiece(far, "database", "small", { u: 8, v: 0 }));
+    expect(further.pieces[1]!.tile).toEqual({ u: 8, v: 0 });
+    expect(buildRoom(further).maxU).toBe(11);
+    // Never past the largest room.
+    let d = empty;
+    for (let i = 0; i < 12; i++)
+      d = done(addPiece(d, "server", "small", { u: 100, v: 0 }));
+    expect(buildRoom(d).maxU).toBe(BUILD_ROOM.largest.maxU);
+    // A piece being moved does not hold the room open for itself.
+    expect(buildRoom(far, "app")).toEqual(buildRoom(empty));
   });
 
   it("moves a piece, keeping its spacing", () => {
     const d = built();
-    const moved = done(movePiece(d, "app", { u: 6, v: 3 }));
+    const moved = done(movePiece(d, "app", { u: 6, v: 2 }));
     expect(moved.pieces.find((p) => p.id === "app")!.tile).toEqual({
       u: 6,
-      v: 3,
+      v: 2,
     });
     // Onto the database: next to it instead.
-    const blocked = done(movePiece(d, "app", { u: 10, v: 0 }));
-    expect(blocked.pieces.find((p) => p.id === "app")!.tile).not.toEqual({
-      u: 10,
-      v: 0,
-    });
+    const db = d.pieces.find((p) => p.id === "db")!.tile;
+    const blocked = done(movePiece(d, "app", db));
+    expect(blocked.pieces.find((p) => p.id === "app")!.tile).not.toEqual(db);
   });
 });
 
