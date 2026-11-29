@@ -123,9 +123,11 @@ export function walkerRate(
 
 /**
  * Latency → the share of the waiting crowd showing a "loading" bubble,
- * 0–1. The median sets most of it; a slow tail on its own (p99) shows up
- * to half. No data (nothing succeeds) shows none: those citizens are
- * leaving under storm clouds instead.
+ * 0 to `loading.maxShare` (about a quarter: enough to say "slow", few
+ * enough that the crowd still reads as people). The median sets most of
+ * it; a slow tail on its own (p99) shows up to half of that. No data
+ * (nothing succeeds) shows none: those citizens are leaving under storm
+ * clouds instead.
  */
 export function loadingShare(
   p50Ms: number | null,
@@ -136,7 +138,7 @@ export function loadingShare(
   const fromP50 = p50Ms === null ? 0 : smoothstep(okMs, slowMs, p50Ms);
   const fromP99 =
     p99Ms === null ? 0 : 0.5 * smoothstep(okMs * 2, slowMs * 2, p99Ms);
-  return Math.max(fromP50, fromP99);
+  return t.loading.maxShare * Math.max(fromP50, fromP99);
 }
 
 /** How a citizen's visit ends. */

@@ -1,13 +1,21 @@
 // The data center as one cozy building at the edge of town, built in code
 // so its roof can lift away: sage walls with a strip of windows that glow
-// warmer with load, a red roof light that pulses while something inside is
+// warmer with load, a red beacon on a mast that pulses with a soft glow,
+// big enough to see across town, only while something inside is
 // overloaded (town/townVisuals.ts dataCenterLook), and rows of little racks
 // inside, seen as the camera zooms in. Clicking it zooms into the data
 // center view.
 import { RoundedBox } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { MeshStandardMaterial, type Group, type Mesh } from "three";
+import {
+  MeshStandardMaterial,
+  NormalBlending,
+  SpriteMaterial,
+  type Group,
+  type Sprite,
+} from "three";
+import { iconTexture } from "./icons";
 import { useUi } from "../../store";
 import type { LiveRef } from "../live";
 import type { TownLayout } from "./townLayout";
@@ -49,8 +57,22 @@ export function DataCenterBuilding({
     },
     [windows, racks],
   );
-  const light = useRef<Mesh>(null);
+  const beacon = useRef<Group>(null);
   const lightMat = useRef<MeshStandardMaterial>(null);
+  const glow = useRef<Sprite>(null);
+  const glowMat = useMemo(
+    () =>
+      new SpriteMaterial({
+        map: iconTexture("glow"),
+        transparent: true,
+        depthWrite: false,
+        // Normal blending: an additive glow vanishes over the cream roof.
+        blending: NormalBlending,
+        opacity: t.roofGlowOpacity,
+      }),
+    [t.roofGlowOpacity],
+  );
+  useEffect(() => () => glowMat.dispose(), [glowMat]);
   const { centre } = layout.dataCenter;
 
   useFrame(() => {
@@ -65,9 +87,16 @@ export function DataCenterBuilding({
       );
       m.emissiveIntensity = look.windowIntensity;
     }
-    if (light.current !== null && lightMat.current !== null) {
-      light.current.visible = look.overloaded;
-      lightMat.current.emissiveIntensity = 0.4 + 2.4 * look.roofLight;
+    if (beacon.current !== null && lightMat.current !== null) {
+      beacon.current.visible = look.overloaded;
+      lightMat.current.emissiveIntensity = 0.6 + 2.6 * look.roofLight;
+    }
+    if (glow.current !== null) {
+      const d =
+        t.roofGlowMin + (t.roofGlowMax - t.roofGlowMin) * look.roofLight;
+      glow.current.scale.set(d, d, 1);
+      glow.current.material.opacity =
+        t.roofGlowOpacity * (0.45 + 0.55 * look.roofLight);
     }
     if (roof.current !== null) {
       const k = roofLift(zoomProgress.current);
@@ -174,15 +203,29 @@ export function DataCenterBuilding({
             roughness={0.9}
           />
         </mesh>
-        <mesh ref={light} position={[0.55, 0.2, 0.5]} visible={false}>
-          <sphereGeometry args={[t.roofLightRadius, 16, 12]} />
-          <meshStandardMaterial
-            ref={lightMat}
-            color={t.roofLightColor}
-            emissive={t.roofLightColor}
-            emissiveIntensity={1}
+        {/* The beacon: a mast, a red lamp and its glow, only when overloaded. */}
+        <group ref={beacon} position={[0.5, 0.12, 0.45]} visible={false}>
+          <mesh position={[0, t.roofLightMast / 2, 0]} castShadow>
+            <cylinderGeometry args={[0.018, 0.024, t.roofLightMast, 8]} />
+            <meshStandardMaterial color={townTheme.palette.slate} />
+          </mesh>
+          <mesh position={[0, t.roofLightMast + t.roofLightRadius * 0.7, 0]}>
+            <sphereGeometry args={[t.roofLightRadius, 20, 14]} />
+            <meshStandardMaterial
+              ref={lightMat}
+              color={t.roofLightColor}
+              emissive={t.roofLightColor}
+              emissiveIntensity={1}
+              toneMapped={false}
+            />
+          </mesh>
+          <sprite
+            ref={glow}
+            material={glowMat}
+            position={[0, t.roofLightMast + t.roofLightRadius * 0.7, 0]}
+            renderOrder={3}
           />
-        </mesh>
+        </group>
       </group>
     </group>
   );

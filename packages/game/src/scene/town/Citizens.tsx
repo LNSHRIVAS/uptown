@@ -1,7 +1,8 @@
 // The town's citizens, all instanced: rounded bodies, heads, some hats and
 // bags, walking from their houses to the bakery with a gentle bob, waiting
 // outside it in a crowd sized by Little's law, and leaving with a heart, a
-// check or a storm cloud. Every number comes from town/townVisuals.ts and
+// check or a storm cloud. A few more sit on the plaza's benches (cosmetic,
+// always there). Every number comes from town/townVisuals.ts and
 // town/citizens.ts; this component only places instances.
 import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef } from "react";
@@ -35,6 +36,7 @@ import {
 } from "./citizens";
 import { iconTexture, type IconKind } from "./icons";
 import { assignServices, type TownLayout } from "./townLayout";
+import { townProps, type Facing } from "./townProps";
 import { townTheme } from "./townTheme";
 import { serviceLook } from "./townVisuals";
 
@@ -45,7 +47,7 @@ interface Meshes {
   readonly head: InstancedMesh;
   readonly hat: InstancedMesh;
   readonly bag: InstancedMesh;
-  readonly icons: Record<IconKind, InstancedMesh>;
+  readonly icons: Record<FigureIcon, InstancedMesh>;
 }
 
 interface Temps {
@@ -55,9 +57,13 @@ interface Temps {
   readonly s: Vector3;
   readonly color: Color;
 }
-const ICON_KINDS: readonly IconKind[] = ["heart", "check", "cloud", "bubble"];
+/** The icons over citizens' heads. */
+type FigureIcon = Extract<IconKind, "heart" | "check" | "cloud" | "bubble">;
+const ICON_KINDS: readonly FigureIcon[] = ["heart", "check", "cloud", "bubble"];
 /** Crowd figures take looks from ids far from the walkers'. */
 const CROWD_ID = 1_000_000;
+/** So do the citizens sitting on the plaza's benches. */
+const SEATED_ID = 2_000_000;
 
 export function Citizens({
   layout,
@@ -69,6 +75,7 @@ export function Citizens({
   const c = townTheme.citizens;
   const camera = useThree((s) => s.camera);
   const state = useRef<CitizenState>(emptyCitizens(layout.services.length));
+  const seated = useMemo(() => townProps(layout).seated, [layout]);
 
   const meshes = useMemo((): Meshes => {
     const standard = () => new MeshStandardMaterial({ roughness: 0.75 });
@@ -110,7 +117,7 @@ export function Citizens({
         m.renderOrder = 2;
         return [k, m];
       }),
-    ) as unknown as Record<IconKind, InstancedMesh>;
+    ) as unknown as Record<FigureIcon, InstancedMesh>;
     return { body, head, hat, bag, icons };
   }, [c]);
 
@@ -126,7 +133,7 @@ export function Citizens({
   );
 
   useFrame(() =>
-    drawFrame({ meshes, tmp, state, layout }, live.current, camera),
+    drawFrame({ meshes, tmp, state, layout, seated }, live.current, camera),
   );
 
   return (
@@ -147,11 +154,12 @@ interface Drawing {
   readonly tmp: Temps;
   readonly state: { current: CitizenState };
   readonly layout: TownLayout;
+  readonly seated: readonly Facing[];
 }
 
 /** One frame: step the walkers, then place every instance. */
 function drawFrame(d: Drawing, l: Live, camera: Camera) {
-  const { meshes, tmp, state, layout } = d;
+  const { meshes, tmp, state, layout, seated } = d;
   const c = townTheme.citizens;
   const ui = useUi.getState();
   const quality = ui.quality;
@@ -183,14 +191,14 @@ function drawFrame(d: Drawing, l: Live, camera: Camera) {
   let n = 0;
   let nh = 0;
   let nb = 0;
-  const iconCount: Record<IconKind, number> = {
+  const iconCount: Record<FigureIcon, number> = {
     heart: 0,
     check: 0,
     cloud: 0,
     bubble: 0,
   };
   const placeIcon = (
-    kind: IconKind,
+    kind: FigureIcon,
     x: number,
     y: number,
     z: number,
@@ -212,15 +220,18 @@ function drawFrame(d: Drawing, l: Live, camera: Camera) {
     lift: number,
     grow: number,
     sway: number,
+    /** Sitting: a shorter body (the legs are folded under the seat). */
+    sitting = false,
   ): number => {
     if (n >= max || grow <= 0) return 0;
     const look = citizenLook(id);
-    const h = c.bodyHeight * look.height * grow;
+    const fold = sitting ? c.sittingHeight : 1;
+    const h = c.bodyHeight * look.height * grow * fold;
     const w = look.width * grow;
     const o = tmp.o;
     o.position.set(x, lift + h / 2, z);
     o.rotation.set(0, heading, sway);
-    o.scale.set(w, look.height * grow, w);
+    o.scale.set(w, look.height * grow * fold, w);
     o.updateMatrix();
     body.setMatrixAt(n, o.matrix);
     body.setColorAt(n, tmp.color.set(look.clothes));
@@ -297,6 +308,11 @@ function drawFrame(d: Drawing, l: Live, camera: Camera) {
         );
       }
     }
+  });
+
+  // The plaza's regulars, sitting on its benches.
+  seated.forEach((p, k) => {
+    figure(SEATED_ID + k, p.x, p.z, p.heading, c.seatHeight, 1, 0, true);
   });
 
   // The walkers, with their hearts, checks and clouds.

@@ -1,11 +1,13 @@
 // The little icons over citizens' heads, drawn once on a canvas: a heart
 // and a check as they leave happy, a storm cloud as they give up, and a
-// "loading" bubble while they wait. Code-built in the town's palette, so
-// they need no image files.
+// "loading" bubble while they wait; and the bakery's sign (a loaf on a
+// cream board) and the soft red glow round the data center's beacon.
+// Code-built in the town's palette, so they need no image files.
 import { CanvasTexture, SRGBColorSpace } from "three";
 import { palette } from "./townTheme";
 
-export type IconKind = "heart" | "check" | "cloud" | "bubble";
+export type IconKind =
+  "heart" | "check" | "cloud" | "bubble" | "bread" | "glow";
 
 const SIZE = 128;
 
@@ -61,6 +63,39 @@ function draw(kind: IconKind, ctx: CanvasRenderingContext2D) {
     ctx.lineTo(s * 0.52, s * 0.74);
     ctx.lineTo(s * 0.58, s * 0.6);
     ctx.fill();
+  } else if (kind === "bread") {
+    // A loaf on a cream board with a wooden edge.
+    ctx.fillStyle = palette.wood;
+    ctx.beginPath();
+    ctx.roundRect(s * 0.02, s * 0.02, s * 0.96, s * 0.96, s * 0.16);
+    ctx.fill();
+    ctx.fillStyle = palette.white;
+    ctx.beginPath();
+    ctx.roundRect(s * 0.09, s * 0.09, s * 0.82, s * 0.82, s * 0.12);
+    ctx.fill();
+    ctx.fillStyle = "#d9a35b";
+    ctx.strokeStyle = "#b4783a";
+    ctx.lineWidth = s * 0.035;
+    ctx.beginPath();
+    ctx.ellipse(s / 2, s * 0.54, s * 0.32, s * 0.2, -0.12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // The scores across the top of the loaf.
+    ctx.beginPath();
+    for (const dx of [-0.15, 0, 0.15]) {
+      ctx.moveTo(s * (0.5 + dx - 0.05), s * 0.47);
+      ctx.lineTo(s * (0.5 + dx + 0.06), s * 0.6);
+    }
+    ctx.stroke();
+  } else if (kind === "glow") {
+    // A soft red halo, brightest in the middle.
+    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    g.addColorStop(0, "rgba(255, 96, 72, 1)");
+    g.addColorStop(0.3, "rgba(229, 65, 47, 0.6)");
+    g.addColorStop(0.6, "rgba(229, 65, 47, 0.2)");
+    g.addColorStop(1, "rgba(229, 65, 47, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
   } else {
     // A speech bubble with three dots.
     ctx.fillStyle = palette.white;
