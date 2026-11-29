@@ -6,7 +6,8 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./scenarios/*.json": "./scenarios/*.json"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

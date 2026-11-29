@@ -73,11 +73,17 @@ export interface Ingress {
   readonly rates: Partial<TrafficMix>;
 }
 
-/** The data center's wiring and the load offered to it. */
+/**
+ * The load offered to the data center during one tick. It is an input to
+ * step(), not part of the topology: the scenario runner (and later the town)
+ * provides it every tick, so load can change while the wiring stays put.
+ */
+export type Traffic = readonly Ingress[];
+
+/** The data center's wiring. */
 export interface Topology {
   readonly nodes: readonly NodeInstance[];
   readonly edges: readonly Edge[];
-  readonly ingress: readonly Ingress[];
 }
 
 /** How the simulation runs. */
@@ -129,16 +135,33 @@ export interface NodeMetrics {
   readonly costPerHour: number;
 }
 
-/** System-wide totals for one tick. */
+/**
+ * System-wide totals for one tick.
+ *
+ * End-to-end latency is a simplification: a path's p50 (p99) is the sum of
+ * the p50s (p99s) of the nodes along it. Real tails rarely line up on every
+ * hop, so summing percentiles overstates the true end-to-end percentile (it
+ * is conservative). Where traffic takes several paths, p50 is the
+ * traffic-weighted mean over the paths that complete requests and p99 is the
+ * worst such path's, so a slow minority path still shows in the tail.
+ */
 export interface SystemTotals {
-  /** Load arriving from the town, req/s. */
+  /** Load arriving from outside (clients, the town), req/s. */
   readonly offeredRate: number;
   /** Requests that finished their whole path successfully, req/s. */
-  readonly completedRate: number;
-  /** Sum of every node's error rate, req/s. */
+  readonly throughput: number;
+  /** Requests that failed anywhere (dropped or timed out), req/s. */
   readonly errorRate: number;
+  /** errorRate / (throughput + errorRate): the share of finished requests that failed, 0–1. 0 when nothing finished. */
+  readonly errorFraction: number;
+  /** End-to-end median response time of successful requests, ms (see above). 0 when nothing completed. */
+  readonly p50Ms: number;
+  /** End-to-end 99th percentile response time of successful requests, ms (see above). 0 when nothing completed. */
+  readonly p99Ms: number;
   /** Total running cost, per hour. */
   readonly costPerHour: number;
+  /** Total running cost, per month (costPerHour × hours per month from @uptown/content). */
+  readonly costPerMonth: number;
 }
 
 /** The immutable result of one tick. Everything the player sees derives from these. */

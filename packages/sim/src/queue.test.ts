@@ -309,6 +309,68 @@ describe("overload", () => {
   });
 });
 
+describe("saturated: a full queue's wait is FIFO, not random", () => {
+  // One Puma-like instance: c = 3, S = 200 ms (15 req/s), the nginx backlog
+  // of 511 and a 30 s timeout (fixtures matching components/server.json).
+  const puma: QueueInput = {
+    ...base,
+    servers: 3,
+    serviceTimeMs: 200,
+    queueCapacity: 511,
+    timeoutMs: 30_000,
+  };
+  const fullAt = (input: QueueInput, rho: number) =>
+    simulate(input, 3_000, rho).at(-1)!;
+
+  it("queue wait longer than the timeout → goodput near zero while servers stay busy", () => {
+    // ρ = 2: the full queue is 511 / 15 ≈ 34 s of work, past the 30 s timeout.
+    const r = fullAt(puma, 2);
+    const capacity = capacityOf(puma);
+    expect(r.queueDepth).toBeCloseTo(511, 3);
+    expect(r.waitMs).toBeGreaterThan(30_000);
+    // Everyone in a full FIFO queue waits about the same: deterministic.
+    expect(r.fifoWaitMs).toBeGreaterThan(0.99 * r.waitMs);
+    // The servers still work at capacity, but on requests that already timed out.
+    expect(r.servedRate + r.timedOutRate).toBeGreaterThan(0.98 * capacity);
+    expect(r.servedRate).toBeLessThan(0.01 * capacity);
+    expect(r.timedOutRate).toBeGreaterThan(0.98 * capacity);
+  });
+
+  it("a full queue whose wait is under the timeout serves nearly everything it admits", () => {
+    // Same overload with a 60 s timeout: 34 s of wait is slow but in time.
+    const r = fullAt({ ...puma, timeoutMs: 60_000 }, 2);
+    expect(r.timedOutRate).toBeLessThan(1e-6);
+    expect(r.servedRate).toBeGreaterThan(0.98 * capacityOf(puma));
+    expect(r.droppedRate).toBeCloseTo(r.arrivalRate - r.servedRate, 6);
+  });
+
+  it("goodput falls off a cliff as the full-queue wait crosses the timeout", () => {
+    // 511 / 15 req/s ≈ 34.07 s: just under and just over that timeout.
+    const under = fullAt({ ...puma, timeoutMs: 36_000 }, 2);
+    const over = fullAt({ ...puma, timeoutMs: 32_000 }, 2);
+    expect(under.servedRate).toBeGreaterThan(0.95 * capacityOf(puma));
+    expect(over.servedRate).toBeLessThan(0.05 * capacityOf(puma));
+  });
+
+  it("the random share of the wait shrinks as the queue fills", () => {
+    const ticks = simulate({ ...puma, timeoutMs: 600_000 }, 600, 2);
+    const randomShare = ticks
+      .filter((t) => t.waitMs > 0)
+      .map((t) => t.randomWaitMs / t.waitMs);
+    const late = randomShare.at(-1)!;
+    expect(late).toBeLessThan(0.01);
+    expect(Math.max(...randomShare)).toBeGreaterThan(0.5);
+  });
+
+  it("well below a full queue, the steady state keeps its exponential wait", () => {
+    // ρ = 0.9 at c = 3 holds ~7 waiting of 511: nowhere near full.
+    const r = fullAt(puma, 0.9);
+    expect(r.queueDepth).toBeLessThan(20);
+    expect(r.fifoWaitMs).toBeLessThan(1e-6 * r.waitMs + 1e-9);
+    expect(r.randomWaitMs).toBeCloseTo(sakasegawaWaitMs(0.9, 3, 200), 3);
+  });
+});
+
 describe("draining a backlog", () => {
   it("serves at about full capacity and reports a near-deterministic FIFO wait", () => {
     // Dozens of requests queued, load has dropped to 20% of capacity.

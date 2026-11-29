@@ -4,6 +4,7 @@
 
 import { simDefaults } from "@uptown/content";
 import { topologicalOrder, validateTopology } from "./topology";
+import { validateTraffic } from "./traffic";
 import {
   REQUEST_TYPES,
   type Edge,
@@ -16,10 +17,12 @@ import {
   type Snapshot,
   type StepResult,
   type Topology,
+  type Traffic,
   type TrafficMix,
 } from "./types";
 import { createRng } from "./rng";
 import { serveQueue } from "./queue";
+import { routeServed } from "./routing";
 
 /** Builds a simulation at tick 0. Throws TopologyError for an invalid or cyclic topology. */
 export function createSim(topology: Topology, config: SimConfigInput): Sim {
@@ -50,10 +53,15 @@ export function createSim(topology: Topology, config: SimConfigInput): Sim {
   });
 }
 
-/** Advances the simulation by one fixed tick. Does not modify its input. */
-export function step(sim: Sim): StepResult {
+/**
+ * Advances the simulation by one fixed tick under the given traffic (the
+ * load offered from outside during this tick). Does not modify its inputs.
+ * Throws TrafficError if the traffic names an unknown node or a bad rate.
+ */
+export function step(sim: Sim, traffic: Traffic): StepResult {
   const { topology, config, order } = sim;
   const tick = sim.tick + 1;
+  validateTraffic(topology, traffic);
 
   const nodesById = new Map(topology.nodes.map((n) => [n.id, n]));
   const outgoing = new Map<string, Edge[]>(
@@ -65,7 +73,7 @@ export function step(sim: Sim): StepResult {
     topology.nodes.map((n) => [n.id, emptyMix()]),
   );
   let offeredRate = 0;
-  for (const ingress of topology.ingress) {
+  for (const ingress of traffic) {
     const mix = arrivals.get(ingress.to);
     for (const type of REQUEST_TYPES) {
       const rate = ingress.rates[type] ?? 0;
@@ -74,17 +82,32 @@ export function step(sim: Sim): StepResult {
     }
   }
 
+  // Latency of the path so far, per node and request type, accumulated from
+  // upstream: traffic-weighted for p50, worst path for p99 (see SystemTotals).
+  const upstream = new Map<string, Record<RequestType, PathLatency>>(
+    topology.nodes.map((n) => [n.id, emptyPaths()]),
+  );
+  for (const ingress of traffic) {
+    const paths = upstream.get(ingress.to);
+    for (const type of REQUEST_TYPES) {
+      if (paths !== undefined)
+        addPath(paths[type], ingress.rates[type] ?? 0, 0, 0);
+    }
+  }
+
   const dtSeconds = 1 / config.ticksPerSecond;
   const queues: Record<string, TrafficMix> = {};
   const nodeMetrics: NodeMetrics[] = [];
-  let completedRate = 0;
+  const done: PathLatency = { weight: 0, p50Sum: 0, p99Max: 0 };
   let errorRate = 0;
   let costPerHour = 0;
 
   for (const id of order) {
     const node = nodesById.get(id);
     const arrival = arrivals.get(id);
-    if (node === undefined || arrival === undefined) continue; // order comes from topology
+    const paths = upstream.get(id);
+    if (node === undefined || arrival === undefined || paths === undefined)
+      continue; // order comes from topology
 
     const result = serveNode(
       node,
@@ -97,22 +120,25 @@ export function step(sim: Sim): StepResult {
     errorRate += result.metrics.errorRate;
     costPerHour += result.metrics.costPerHour;
 
-    // Forward each type's served rate, split evenly across the edges that
-    // accept it. A type with no accepting edge has finished its path here.
-    const edges = outgoing.get(id) ?? [];
+    // Forward served traffic downstream; what no edge accepts is complete.
+    const { forwarded, completed } = routeServed(
+      result.served,
+      outgoing.get(id) ?? [],
+    );
+    const { p50Ms, p99Ms } = result.metrics;
+    const pathP50 = (t: RequestType) => meanP50(paths[t]) + p50Ms;
+    const pathP99 = (t: RequestType) => paths[t].p99Max + p99Ms;
+    for (const [to, rates] of forwarded) {
+      const target = arrivals.get(to);
+      const targetPaths = upstream.get(to);
+      if (target === undefined || targetPaths === undefined) continue;
+      for (const type of REQUEST_TYPES) {
+        target[type] += rates[type];
+        addPath(targetPaths[type], rates[type], pathP50(type), pathP99(type));
+      }
+    }
     for (const type of REQUEST_TYPES) {
-      const rate = result.served[type];
-      if (rate === 0) continue;
-      const accepting = edges.filter((e) => carries(e, type));
-      if (accepting.length === 0) {
-        completedRate += rate;
-        continue;
-      }
-      const share = rate / accepting.length;
-      for (const edge of accepting) {
-        const target = arrivals.get(edge.to);
-        if (target !== undefined) target[type] += share;
-      }
+      addPath(done, completed[type], pathP50(type), pathP99(type));
     }
   }
 
@@ -122,9 +148,14 @@ export function step(sim: Sim): StepResult {
     nodes: Object.freeze(nodeMetrics),
     totals: Object.freeze({
       offeredRate,
-      completedRate,
+      throughput: done.weight,
       errorRate,
+      errorFraction:
+        done.weight + errorRate > 0 ? errorRate / (done.weight + errorRate) : 0,
+      p50Ms: meanP50(done),
+      p99Ms: done.p99Max,
       costPerHour,
+      costPerMonth: costPerHour * simDefaults.hoursPerMonth.value,
     }),
   });
   // The RNG state is carried along unchanged: nothing in the model draws
@@ -137,29 +168,61 @@ export function step(sim: Sim): StepResult {
   return Object.freeze({ sim: next, snapshot });
 }
 
-/** Runs `ticks` steps and collects every snapshot. Handy for tests and the scenario CLI. */
+/**
+ * Runs `ticks` steps and collects every snapshot. Handy for tests and the
+ * scenario CLI. `traffic` is either the same load every tick, or a function
+ * of the simulated time at the start of each tick, in seconds.
+ */
 export function run(
   sim: Sim,
   ticks: number,
+  traffic: Traffic | ((timeSeconds: number) => Traffic),
 ): { sim: Sim; snapshots: Snapshot[] } {
   const snapshots: Snapshot[] = [];
   let current = sim;
   for (let i = 0; i < ticks; i++) {
-    const result = step(current);
+    const load =
+      typeof traffic === "function"
+        ? traffic(current.tick / current.config.ticksPerSecond)
+        : traffic;
+    const result = step(current, load);
     snapshots.push(result.snapshot);
     current = result.sim;
   }
   return { sim: current, snapshots };
 }
 
-function emptyMix(): Record<RequestType, number> {
-  return { read: 0, write: 0, static: 0 };
+/** Latency of the paths reaching a point: traffic weight, weighted p50 sum, worst p99. */
+interface PathLatency {
+  weight: number;
+  p50Sum: number;
+  p99Max: number;
 }
 
-function carries(edge: Edge, type: RequestType): boolean {
-  return (
-    edge.filter === undefined || edge.filter === "all" || edge.filter === type
-  );
+function emptyPaths(): Record<RequestType, PathLatency> {
+  const empty = (): PathLatency => ({ weight: 0, p50Sum: 0, p99Max: 0 });
+  return { read: empty(), write: empty(), static: empty() };
+}
+
+/** Adds `rate` req/s of traffic whose path so far took p50Ms / p99Ms. */
+function addPath(
+  into: PathLatency,
+  rate: number,
+  p50Ms: number,
+  p99Ms: number,
+): void {
+  if (rate <= 0) return;
+  into.weight += rate;
+  into.p50Sum += rate * p50Ms;
+  into.p99Max = Math.max(into.p99Max, p99Ms);
+}
+
+function meanP50(paths: PathLatency): number {
+  return paths.weight > 0 ? paths.p50Sum / paths.weight : 0;
+}
+
+function emptyMix(): Record<RequestType, number> {
+  return { read: 0, write: 0, static: 0 };
 }
 
 /**

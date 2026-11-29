@@ -22,7 +22,6 @@ describe("server component defaults from @uptown/content", () => {
       validateTopology({
         nodes: [{ id: "app", spec, instances: 1 }],
         edges: [],
-        ingress: [],
       }),
     ).not.toThrow();
   });
@@ -42,14 +41,11 @@ describe("server component defaults from @uptown/content", () => {
     const rate = 0.9 * 15;
     const { snapshots } = run(
       createSim(
-        {
-          nodes: [{ id: "app", spec, instances: 1 }],
-          edges: [],
-          ingress: [{ to: "app", rates: { read: rate } }],
-        },
+        { nodes: [{ id: "app", spec, instances: 1 }], edges: [] },
         { seed: 1 },
       ),
       6_000,
+      [{ to: "app", rates: { read: rate } }],
     );
     const app = snapshots.at(-1)!.nodes[0]!;
     expect(app.utilization).toBeCloseTo(0.9);

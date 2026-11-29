@@ -1,0 +1,119 @@
+import melts from "@uptown/content/scenarios/single-server-melts.json";
+import ok from "@uptown/content/scenarios/single-server-ok.json";
+import { describe, expect, it } from "vitest";
+import { reportHeader, reportRow } from "./report";
+import { parseScenario, runScenario, ScenarioError } from "./scenario";
+import type { Snapshot } from "./types";
+
+function secondsOf(json: unknown): Snapshot[] {
+  const seconds: Snapshot[] = [];
+  runScenario(parseScenario(json), (s) => seconds.push(s));
+  return seconds;
+}
+
+describe("parseScenario", () => {
+  it("builds the topology from content components and keeps the clients", () => {
+    const scenario = parseScenario(ok);
+    expect(scenario.durationSeconds).toBe(30);
+    expect(scenario.topology.nodes[0]?.spec.id).toBe("server");
+    expect(scenario.topology.nodes[0]?.instances).toBe(1);
+    expect(scenario.clients[0]?.rate).toEqual({ kind: "constant", rps: 9 });
+  });
+
+  it("names the field to fix in a malformed scenario", () => {
+    const bad = (patch: object) => () => parseScenario({ ...ok, ...patch });
+    expect(bad({ nodes: "app" })).toThrow(/nodes must be a list/);
+    expect(bad({ nodes: [{ id: "app", component: "mainframe" }] })).toThrow(
+      /not a known component/,
+    );
+    expect(bad({ durationSeconds: 0 })).toThrow(ScenarioError);
+    expect(
+      bad({
+        clients: [
+          {
+            id: "x",
+            to: "nowhere",
+            rate: ok.clients[0]!.rate,
+            mix: { read: 100 },
+          },
+        ],
+      }),
+    ).toThrow(/unknown node "nowhere"/);
+    expect(
+      bad({
+        clients: [
+          {
+            id: "x",
+            to: "app",
+            rate: { kind: "piecewise" },
+            mix: { read: 100 },
+          },
+        ],
+      }),
+    ).toThrow(/no points/);
+  });
+});
+
+describe("runScenario", () => {
+  it("reports once per simulated second for the whole duration", () => {
+    const seconds = secondsOf(ok);
+    expect(seconds).toHaveLength(30);
+    expect(seconds.map((s) => s.timeSeconds)).toEqual(
+      Array.from({ length: 30 }, (_, i) => i + 1),
+    );
+  });
+
+  it("single-server-ok: steady 60% load serves everything near the service time", () => {
+    const last = secondsOf(ok).at(-1)!;
+    expect(last.totals.offeredRate).toBeCloseTo(9);
+    expect(last.totals.throughput).toBeCloseTo(9, 3);
+    expect(last.totals.errorRate).toBeLessThan(1e-6);
+    expect(last.nodes[0]!.utilization).toBeCloseTo(0.6);
+    expect(last.totals.p50Ms).toBeLessThan(300);
+  });
+
+  it("single-server-melts: as the ramp passes capacity the queue fills and errors rise", () => {
+    const seconds = secondsOf(melts);
+    const at = (t: number) => seconds[t - 1]!;
+    // Below capacity early on: healthy.
+    expect(at(10).totals.errorRate).toBeLessThan(1e-6);
+    // Past capacity (crossed at 24 s) the queue grows and latency climbs.
+    expect(at(50).nodes[0]!.queueDepth).toBeGreaterThan(
+      at(30).nodes[0]!.queueDepth,
+    );
+    expect(at(50).totals.p50Ms).toBeGreaterThan(at(10).totals.p50Ms * 10);
+    // At twice capacity, the queue is full and most offered load fails.
+    const end = at(120);
+    expect(end.nodes[0]!.utilization).toBeCloseTo(2);
+    expect(end.nodes[0]!.queueDepth).toBeCloseTo(511, 0);
+    // Its 511 / 15 ≈ 34 s FIFO wait is past the 30 s timeout: goodput
+    // collapses to ~0 while the server stays busy.
+    expect(end.totals.errorFraction).toBeGreaterThan(0.99);
+    expect(end.totals.throughput).toBeLessThan(0.15);
+  });
+});
+
+describe("report table", () => {
+  it("has a header naming each node and one aligned row per snapshot", () => {
+    const scenario = parseScenario(ok);
+    const header = reportHeader(scenario.topology).split("\n");
+    expect(header).toHaveLength(2);
+    expect(header[0]).toContain("app");
+    expect(header[1]).toContain("p99 ms");
+    const row = reportRow(secondsOf(ok).at(-1)!);
+    expect(row.length).toBe(header[1]!.length);
+    expect(row).toContain("60%");
+  });
+
+  it("shows a dash for latency when nothing completed", () => {
+    const quiet = parseScenario({
+      ...ok,
+      clients: [{ ...ok.clients[0], rate: { kind: "constant", rps: 0 } }],
+    });
+    const rows: string[] = [];
+    runScenario({ ...quiet, durationSeconds: 1 }, (s) =>
+      rows.push(reportRow(s)),
+    );
+    expect(rows[0]).toContain("—");
+  });
+});

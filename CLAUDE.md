@@ -76,12 +76,26 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle node reports p99 = S;
   draining gives p50 ≈ p99 ≈ S + backlog/capacity plus the small tail.
   Successful requests never wait past the timeout, so the wait is capped at
-  it. Document any change to this.
+  it. The random part is also capped by the queue's headroom,
+  (queueCapacity − Lq) / outflow: a nearly full queue cannot fluctuate
+  much, so a saturated node's wait is FIFO, ≈ Lq / capacity. Once that
+  passes the timeout, goodput collapses to ~0 while the servers stay busy.
+  Document any change to this.
 - **Queue state**: each node's N (by request type) is carried in
   `Sim.queues` between ticks as plain immutable data, so overload builds up
   over time and drains afterwards.
 - **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
-  utilization, queueDepth, p50, p99, cost}, plus system totals.
+  utilization, queueDepth, p50, p99, cost}, plus system totals {offered,
+  throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
+- **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
+  its nodes' p50s/p99s. Summing percentiles overstates the true end-to-end
+  percentile (tails rarely line up), so it is conservative. Across several
+  paths, p50 is traffic-weighted over the paths that complete requests and
+  p99 is the worst such path's.
+- **Traffic** is an input to step(), not part of the topology: each tick
+  takes the load offered per entry node. Clients (constant or piecewise-
+  linear rate, read/write/static mix in percent) produce it via
+  clientTraffic(clients, t).
 
 ## Hard rules
 

@@ -2,5 +2,9 @@
   "ticksPerSecond": {
     "value": 10,
     "source": "Uptown design decision (CLAUDE.md, Simulation model): a 100 ms step resolves second-scale queue build-up while staying cheap enough to run every frame in a Web Worker"
+  },
+  "hoursPerMonth": {
+    "value": 730,
+    "source": "365 days × 24 h ÷ 12 = 730 h, the month length cloud pricing uses (AWS Pricing Calculator assumes 730 hours per month, https://calculator.aws/; Heroku's $25/month dyno ÷ 730 h in components/server.json)"
   }
 }

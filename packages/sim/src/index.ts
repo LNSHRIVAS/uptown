@@ -4,6 +4,16 @@
 // - No imports from rendering, DOM, React, Three.js or Node.
 // - No Math.random(): use the seeded RNG.
 // - No magic numbers: defaults live in @uptown/content with a source.
+export {
+  ClientError,
+  clientTraffic,
+  rateAt,
+  validateClients,
+  type Client,
+  type RateCurve,
+  type RatePoint,
+  type RequestMix,
+} from "./clients";
 export { componentSpecFromContent } from "./content";
 export { createSim, run, step } from "./engine";
 export {
@@ -15,6 +25,14 @@ export {
   type QueueInput,
   type QueueResult,
 } from "./queue";
+export { reportHeader, reportRow } from "./report";
+export { carries, routeServed } from "./routing";
+export {
+  parseScenario,
+  runScenario,
+  ScenarioError,
+  type Scenario,
+} from "./scenario";
 export {
   createRng,
   nextFloat,
@@ -23,4 +41,5 @@ export {
   type RngState,
 } from "./rng";
 export { TopologyError, topologicalOrder, validateTopology } from "./topology";
+export { TrafficError, validateTraffic } from "./traffic";
 export * from "./types";

@@ -1,0 +1,17 @@
+{
+  "name": "Single server, healthy",
+  "description": "One default app server (3 Puma threads at 200 ms: 15 req/s) under a steady 9 req/s, 60% utilization. Latency stays near the service time and nothing fails.",
+  "seed": 1,
+  "durationSeconds": 30,
+  "nodes": [{ "id": "app", "component": "server", "instances": 1 }],
+  "edges": [],
+  "clients": [
+    {
+      "id": "town",
+      "to": "app",
+      "rate": { "kind": "constant", "rps": 9 },
+      "mix": { "read": 90, "write": 10 },
+      "source": "Rate: 60% of one server's derived capacity (15 req/s, components/server.json), a comfortable steady load. Mix: web workloads are read-heavy; Facebook's TAO sees 99.8% reads (Bronson et al., \"TAO: Facebook's Distributed Data Store for the Social Graph\", USENIX ATC 2013). 90/10 is a conservative read share for a small noticeboard site."
+    }
+  ]
+}

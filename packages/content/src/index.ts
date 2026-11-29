@@ -21,6 +21,8 @@ export interface Sourced<T = number> {
 export interface SimDefaults {
   /** Fixed simulation steps per simulated second. */
   readonly ticksPerSecond: Sourced<number>;
+  /** Hours in a billing month, to turn hourly costs into monthly ones. */
+  readonly hoursPerMonth: Sourced<number>;
 }
 
 export const simDefaults: SimDefaults = simJson;

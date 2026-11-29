@@ -1,0 +1,24 @@
+{
+  "name": "Single server melts",
+  "description": "The same server while traffic ramps from 5 to 30 req/s over a minute, then holds at twice capacity. The queue fills, waits pass the 30 s timeout and goodput collapses while the server stays busy.",
+  "seed": 1,
+  "durationSeconds": 120,
+  "nodes": [{ "id": "app", "component": "server", "instances": 1 }],
+  "edges": [],
+  "clients": [
+    {
+      "id": "town",
+      "to": "app",
+      "rate": {
+        "kind": "piecewise",
+        "points": [
+          { "atSeconds": 0, "rps": 5 },
+          { "atSeconds": 60, "rps": 30 },
+          { "atSeconds": 120, "rps": 30 }
+        ]
+      },
+      "mix": { "read": 90, "write": 10 },
+      "source": "Rate: ramps from a third of one server's derived capacity (15 req/s, components/server.json) to twice it (ρ = 2), crossing 100% at 24 s. Mix: as in single-server-ok.json (read-heavy web traffic, Bronson et al., USENIX ATC 2013)."
+    }
+  ]
+}
