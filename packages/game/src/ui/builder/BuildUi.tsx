@@ -192,8 +192,12 @@ function Card({ card }: { readonly card: CatalogCard }) {
           <small>{card.product}</small>
         </div>
       </header>
-      <p className="good">✓ {card.strength}</p>
-      <p className="bad">✗ {card.weakness}</p>
+      <p className="good" title={card.strength}>
+        ✓ {card.strength}
+      </p>
+      <p className="bad" title={card.weakness}>
+        ✗ {card.weakness}
+      </p>
       <p className="best">
         <span>Best for</span> {card.bestFor}
       </p>

@@ -1,10 +1,25 @@
 {
   "tabs": [
-    { "id": "run", "name": "Run the app" },
-    { "id": "store", "name": "Store data" },
-    { "id": "faster", "name": "Make it faster" },
-    { "id": "spread", "name": "Spread the load" },
-    { "id": "later", "name": "Do it later" }
+    {
+      "id": "run",
+      "name": "Run the app"
+    },
+    {
+      "id": "store",
+      "name": "Store data"
+    },
+    {
+      "id": "faster",
+      "name": "Make it faster"
+    },
+    {
+      "id": "spread",
+      "name": "Spread the load"
+    },
+    {
+      "id": "later",
+      "name": "Do it later"
+    }
   ],
   "cards": [
     {
@@ -12,35 +27,35 @@
       "tabs": ["run"],
       "name": "App server",
       "product": "Rails on a Heroku dyno",
-      "strength": "Runs your app's code: pages, orders, everything",
-      "weakness": "Each one handles only a few requests at a time",
-      "bestFor": "Every service needs at least one"
+      "strength": "Runs your app's code",
+      "weakness": "Handles only a few requests at once",
+      "bestFor": "Every service"
     },
     {
       "component": "database",
       "tabs": ["store"],
       "name": "Database",
       "product": "PostgreSQL on Amazon RDS",
-      "strength": "Keeps data safe, with transactions and joins",
-      "weakness": "One machine: slow queries make everyone wait",
-      "bestFor": "Orders, accounts, anything you can't lose"
+      "strength": "Keeps data safe, with transactions",
+      "weakness": "Slow queries make everyone wait",
+      "bestFor": "Orders, accounts, money"
     },
     {
       "component": "cache",
       "tabs": ["faster", "store"],
       "name": "Cache",
       "product": "Redis on Amazon ElastiCache",
-      "strength": "Answers repeat reads in under a millisecond",
-      "weakness": "Can be a little out of date, keeps nothing for good",
-      "bestFor": "Pages many people read, in front of a database"
+      "strength": "Answers repeat reads in a blink",
+      "weakness": "Can be stale; keeps nothing for good",
+      "bestFor": "Busy pages, in front of a database"
     },
     {
       "component": "cdn",
       "tabs": ["faster"],
       "name": "Content delivery network",
       "product": "Amazon CloudFront",
-      "strength": "Serves images and scripts from near the visitor",
-      "weakness": "Only helps with files, not pages or orders",
+      "strength": "Serves files from near the visitor",
+      "weakness": "Only helps with images and scripts",
       "bestFor": "Sites with lots of pictures"
     },
     {
@@ -48,8 +63,8 @@
       "tabs": ["spread"],
       "name": "Load balancer",
       "product": "AWS Application Load Balancer",
-      "strength": "Shares traffic across servers, skips broken ones",
-      "weakness": "Adds nothing on its own: needs servers behind it",
+      "strength": "Shares traffic, skips broken servers",
+      "weakness": "Needs servers behind it",
       "bestFor": "More than one app server"
     },
     {
@@ -57,8 +72,8 @@
       "tabs": ["later"],
       "name": "Message queue",
       "product": "Amazon SQS",
-      "strength": "Takes slow work now and lets workers catch up",
-      "weakness": "The work is done later, not while the visitor waits",
+      "strength": "Takes slow work now, does it later",
+      "weakness": "Work finishes after the visitor leaves",
       "bestFor": "Uploads, emails, reports"
     }
   ]

@@ -632,7 +632,7 @@ h2 {
   overflow-x: auto;
 }
 .build-card {
-  flex: 0 0 17rem;
+  flex: 0 0 16.5rem;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -828,4 +828,23 @@ h2 {
     bottom: calc(50% + 0.5rem);
     border-radius: 14px;
   }
+}
+
+/* The drawer's header: title and tools on one row, the tabs below. */
+.build-head .build-tabs {
+  order: 3;
+  flex-basis: 100%;
+}
+.build-card p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.build-card {
+  gap: 0.2rem;
+  padding: 0.5rem 0.65rem;
+}
+.build-cards {
+  padding-top: 0.5rem;
+  padding-bottom: 0.6rem;
 }
