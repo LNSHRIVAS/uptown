@@ -323,7 +323,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
   throughput, errorRate, errorFraction, p50, p99 (null: no data), cost per
   hour and month,
-  jobs}.
+  jobs}, and per edge (topology order) what it carried this tick,
+  {liveRate, jobRate, abandonedRate}, the same rates its target receives
+  (reporting only: the data center view draws traffic from it).
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
   spends in sync calls; the path counts each node's own part (p − D) so
