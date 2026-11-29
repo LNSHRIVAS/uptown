@@ -31,9 +31,14 @@ export function validateTopology(topology: Topology): void {
     }
     ids.add(node.id);
 
-    if (!Number.isInteger(node.instances) || node.instances < 1) {
+    if (!Number.isInteger(node.instances) || node.instances < 0) {
       throw new TopologyError(
-        `Node "${node.id}" must have a positive whole number of instances, got ${node.instances}`,
+        `Node "${node.id}" must have a whole number of instances ≥ 0, got ${node.instances}`,
+      );
+    }
+    if (node.down !== undefined && typeof node.down !== "boolean") {
+      throw new TopologyError(
+        `Node "${node.id}" has a down flag that is not true or false: ${String(node.down)}`,
       );
     }
     const { spec } = node;
@@ -78,6 +83,14 @@ export function validateTopology(topology: Topology): void {
     if (edge.filter !== undefined && !EDGE_FILTERS.includes(edge.filter)) {
       throw new TopologyError(
         `Edge ${edge.from} → ${edge.to} has unknown filter "${String(edge.filter)}"; expected one of ${EDGE_FILTERS.join(", ")}`,
+      );
+    }
+    if (
+      edge.weight !== undefined &&
+      !(Number.isFinite(edge.weight) && edge.weight > 0)
+    ) {
+      throw new TopologyError(
+        `Edge ${edge.from} → ${edge.to} must have a positive, finite weight, got ${edge.weight}`,
       );
     }
     if (edge.mode !== undefined && !EDGE_MODES.includes(edge.mode)) {
