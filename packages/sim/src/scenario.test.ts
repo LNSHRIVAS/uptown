@@ -1,3 +1,4 @@
+import cascade from "@uptown/content/scenarios/database-cascade.json";
 import threeServers from "@uptown/content/scenarios/load-balancer-three-servers.json";
 import melts from "@uptown/content/scenarios/single-server-melts.json";
 import ok from "@uptown/content/scenarios/single-server-ok.json";
@@ -294,6 +295,67 @@ describe("load-balancer-three-servers", () => {
     }
     expect(end.totals.throughput).toBeCloseTo(36, 3);
     expect(end.totals.p50Ms).toBeCloseTo(at(35).totals.p50Ms, 0);
+  });
+});
+
+describe("database-cascade", () => {
+  const seconds = secondsOf(cascade);
+  const at = (t: number) => seconds[t - 1]!;
+  const node = (t: number, id: string, s = seconds): NodeMetrics =>
+    s[t - 1]!.nodes.find((n) => n.nodeId === id)!;
+
+  it("is healthy at low traffic", () => {
+    expect(at(20).totals.errorRate).toBeLessThan(1e-6);
+    expect(node(20, "app1").utilization).toBeLessThan(0.6);
+    expect(node(20, "db").utilization).toBeLessThan(0.5);
+  });
+
+  it("the app servers saturate while the database stays well below 100%", () => {
+    const end = at(170);
+    for (const id of ["app1", "app2", "app3"]) {
+      expect(node(170, id).utilization).toBeGreaterThan(0.98);
+      expect(node(170, id).queueDepth).toBeGreaterThan(50);
+    }
+    for (const s of seconds) {
+      const db = s.nodes.find((n) => n.nodeId === "db")!;
+      expect(db.utilization).toBeLessThan(0.8);
+    }
+    // Throughput tops out near 29 req/s, below both the servers' own 45
+    // and the 9 × 1000 / 250 ms = 36 the database's bare 50 ms would allow:
+    // its queueing delay costs the rest.
+    expect(end.totals.offeredRate).toBeCloseTo(39, 6);
+    expect(end.totals.throughput).toBeGreaterThan(27);
+    expect(end.totals.throughput).toBeLessThan(30);
+    expect(end.totals.p50Ms).toBeGreaterThan(10_000);
+  });
+
+  it("each server thread is held for its own 200 ms plus the database's response", () => {
+    const app = node(170, "app1");
+    const db = node(170, "db");
+    expect(db.responseMs).toBeGreaterThan(90); // 50 ms S + queueing
+    expect(app.downstreamMs).toBeCloseTo(db.responseMs, 0);
+    expect(app.effectiveServiceMs).toBeCloseTo(200 + db.responseMs, 0);
+  });
+
+  it("with a fast database the same servers carry all 39 req/s", () => {
+    const fast = secondsOf({
+      ...cascade,
+      nodes: cascade.nodes.map((n) =>
+        n.id === "db"
+          ? {
+              ...n,
+              overrides: {
+                ...n.overrides,
+                serviceTimeMs: { value: 1, reason: "test: a fast database" },
+              },
+            }
+          : n,
+      ),
+    });
+    const end = fast.at(-10)!;
+    expect(end.totals.throughput).toBeCloseTo(39, 1);
+    expect(end.totals.errorRate).toBeLessThan(1e-6);
+    expect(node(170, "app1", fast).utilization).toBeLessThan(0.9);
   });
 });
 
