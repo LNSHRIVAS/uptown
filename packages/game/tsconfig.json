@@ -1,0 +1,10 @@
+{
+  "//": "The app and its worker. DOM types for the page; the worker uses only what DOM and workers share (postMessage via Comlink).",
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

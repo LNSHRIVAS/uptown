@@ -31,7 +31,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   /sim       Pure TypeScript simulation engine. Runs in a Web Worker in the app.
              NO imports from rendering, DOM, React, or Three.js. Ever.
   /game      The app: React + React Three Fiber (town view, data center view),
-             Zustand state, Comlink to talk to the sim worker. (Not started yet.)
+             Zustand state, Comlink to talk to the sim worker.
   /content   JSON data: component specs, services, levels, events.
              Every numeric default has a "source" field.
 ```
@@ -72,6 +72,13 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   and its own timeout applies. The topology stays app → cache → db so the
   town can draw it. Without `aside` a node is a sync caller itself
   (read-through).
+- **Player actions** on a running sim, each from the next tick, carrying
+  the queue state over: `setNodeDown`, `setNodeIndexed`,
+  `setNodeInstances(sim, id, n)` (a whole number ≥ 0; 0 is down) and
+  `setNodeDropStale(sim, id, on)` (copies that node's spec).
+  `startScenario` / `advanceScenario` step a scenario one tick at a time
+  with its events (`runScenario` uses them); past `durationSeconds` the
+  clients hold their rate at the end.
 - **Unhealthy nodes**: a node is down when flagged `down` or run with 0
   instances (`setNodeDown(sim, id, down)` changes it during a run, scenario
   `events` too). A down node serves nothing: requests reaching it fail at
@@ -416,6 +423,34 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   at a time. The CLI adds job columns (jobs/s, backlog, age s) when a
   scenario has an async edge or a broker.
 
+## Game (packages/game)
+
+- **The sim runs in a Web Worker** (`src/sim-worker/`). `controller.ts` is
+  its run loop with the clock, timer and output injected (tested on a fake
+  clock); `sim.worker.ts` wires it to `performance.now`, `setTimeout` and
+  Comlink. It advances `ticksPerSecond` × speed (1, 2, 5, 10) ticks per
+  wall second with a wall-clock accumulator, catching up at most
+  `MAX_CATCH_UP_SECONDS` per wake and otherwise running slower than real
+  time. At a scenario's `durationSeconds` it pauses as finished; Restart,
+  or Keep running (`advanceScenario` holds the clients at their rate at
+  the end).
+- **Frames**: after each change the worker posts a `WorkerFrame` (latest
+  snapshot, tick, simulated time, play state, node settings, tick timing).
+  Every frame carries its tick and time, so the renderer can interpolate
+  between the last two. In dev the worker logs its tick time every 5 s.
+- **Player actions** (`PlayerAction`: instances, down, indexed,
+  dropStaleRequests) map one to one to engine setters. They are applied
+  between ticks (the worker handles a message only between wakes) and
+  logged with the ticks completed (`LoggedAction.atTick`); `replay()`
+  gives the same snapshots, for replays and share links later.
+- **The main thread only renders.** `src/worker-api.ts` is its door to the
+  worker: the API and message types and `connectSimWorker()`. ESLint
+  enforces it: outside `sim-worker/`, `@uptown/sim` allows type imports
+  only, and `@uptown/content` and `sim-worker/` are off limits; nothing in
+  the game imports the engine's files (`@uptown/sim/*`, `sim/src`). The
+  Zustand store holds frames as received and computes nothing from them.
+- Latency may be `null` (no data): the UI shows `—`.
+
 ## Known issues
 
 - **A downstream cannot single out refused-bound calls.** Per-path
@@ -451,7 +486,10 @@ see latency when nothing succeeds.)
 - `pnpm test` — run all tests
 - `pnpm --filter @uptown/sim test` — sim tests only
 - `pnpm --filter @uptown/sim scenario <file> [file ...]` — run scenarios headless, one after another, and print metrics
+- `pnpm --filter @uptown/sim bench` — ms per tick for every scenario and a generated 40-node town
+- `pnpm --filter @uptown/game dev` / `build` — run or build the app
 
 ## Current milestone
 
-Milestone 1: headless simulation core (no graphics). See README roadmap.
+Milestone 3: data center view. `packages/game` has the worker, controls and
+a text readout; no 3D yet beyond an empty canvas. See README roadmap.

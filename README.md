@@ -28,7 +28,7 @@ error rates, cost).
 packages/
   sim/       @uptown/sim: deterministic, flow-based simulation engine (pure TS, no DOM)
   content/   @uptown/content: component specs, services, levels, events (every number cited)
-  game/      the app: Vite + React + React Three Fiber (not started yet)
+  game/      @uptown/game: the app (Vite + React + React Three Fiber); the sim runs in a Web Worker
 ```
 
 ## Development
@@ -42,8 +42,27 @@ pnpm lint                                  # ESLint + Prettier check
 pnpm format                                # apply Prettier
 ```
 
-CI (`.github/workflows/ci.yml`) runs install, typecheck, lint and tests on
-every push and pull request.
+CI (`.github/workflows/ci.yml`) runs install, typecheck, lint, tests and the
+game's build on every push and pull request. `.github/workflows/pages.yml`
+deploys the game's static build to GitHub Pages on every push to main.
+
+### Running the game
+
+```bash
+pnpm --filter @uptown/game dev             # http://localhost:5173
+pnpm --filter @uptown/game build           # static build in packages/game/dist
+```
+
+The page has a scenario picker (every file in `packages/content/scenarios`),
+play, pause, step and speed (1×, 2×, 5×, 10×), a readout of the system
+totals and per-node player actions. In dev the worker logs its tick time to
+the console every 5 s.
+
+### Benchmark
+
+```bash
+pnpm --filter @uptown/sim bench            # ms per tick, every scenario and a generated 40-node town
+```
 
 ### Running tests
 
@@ -185,9 +204,13 @@ each with its source. The simulation model behind them is explained in
         keep the mean low (report-export scenario)
   - [x] Latency is "no data" (`null`, `—` in the CLI) when nothing
         succeeds
-- **M3. Data center view:** `packages/game` (Vite + React + R3F), sim in a Web
-  Worker via Comlink, Zustand, place and wire components, engineer metrics
-  panel.
+- **M3. Data center view:** _(in progress)_
+  - [x] `packages/game` (Vite + React + R3F, Zustand), the sim in a Web
+        Worker via Comlink: scenario picker, play/pause/step/speed, system
+        totals, player actions (instances, down, index, rack-timeout) with an
+        action log for replays; lint boundary keeping the page to sim types;
+        tick-time benchmark; GitHub Pages deploy
+  - [ ] Place and wire components, engineer metrics panel
 - **M4. Town view:** cozy town, citizens whose activity drives traffic, citizen
   happiness, zoom between town and data center.
 - **M5. Level 1 end to end (Noticeboard website)** with full polish:

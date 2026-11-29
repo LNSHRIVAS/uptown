@@ -1,0 +1,120 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1f2a24;
+  background: #f6f3ea;
+}
+body {
+  margin: 0;
+}
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid #d8d2c2;
+}
+h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+h2 {
+  font-size: 1rem;
+  margin: 1rem 0 0.25rem;
+}
+.tagline {
+  margin: 0;
+  color: #5b6b62;
+}
+main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+}
+.panel {
+  flex: 0 1 26rem;
+  padding: 1rem;
+  overflow-y: auto;
+}
+.canvas {
+  flex: 1 1 20rem;
+  min-height: 20rem;
+}
+.picker select {
+  max-width: 100%;
+}
+.description {
+  font-size: 0.85rem;
+  color: #5b6b62;
+}
+.controls,
+.finished {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+.speeds button[aria-pressed="true"] {
+  font-weight: bold;
+  outline: 2px solid #3b7d5b;
+}
+.time {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+.finished {
+  padding: 0.5rem;
+  background: #fff5d6;
+  border: 1px solid #e5c96a;
+  border-radius: 6px;
+}
+.error {
+  color: #a3261b;
+}
+.totals dl {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.totals dl div {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px dotted #d8d2c2;
+}
+.totals dt,
+.totals dd {
+  margin: 0;
+  padding: 0.15rem 0;
+}
+.timing,
+.log {
+  font-size: 0.75rem;
+  color: #5b6b62;
+}
+.nodes ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.nodes li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding: 0.2rem 0;
+  border-bottom: 1px dotted #d8d2c2;
+}
+.node-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+}
+.count {
+  min-width: 2ch;
+  text-align: center;
+}

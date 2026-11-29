@@ -1,0 +1,248 @@
+// The worker's run loop on a fake clock: speed, pause, step, the finished
+// state, catch-up, the action log and replays.
+import cascadeCacheDown from "@uptown/content/scenarios/database-cascade-cache-down.json";
+import ok from "@uptown/content/scenarios/single-server-ok.json";
+import { parseScenario } from "@uptown/sim";
+import { describe, expect, it } from "vitest";
+import type { WorkerFrame } from "../worker-api";
+import { replay } from "./actions";
+import {
+  createController,
+  MAX_CATCH_UP_SECONDS,
+  WAKE_INTERVAL_MS,
+  type Controller,
+} from "./controller";
+
+/** A controller on a fake wall clock that tests move by hand. */
+function harness() {
+  let now = 0;
+  let pending: { at: number; wake: () => void } | null = null;
+  const frames: WorkerFrame[] = [];
+  const controller: Controller = createController({
+    scenarios: { ok, "cache-down": cascadeCacheDown },
+    now: () => now,
+    schedule: (wake, ms) => {
+      const entry = { at: now + ms, wake };
+      pending = entry;
+      return () => {
+        if (pending === entry) pending = null;
+      };
+    },
+  });
+  controller.subscribe((f) => frames.push(f));
+  /** Moves the clock on, firing each wake that falls due. */
+  const advance = (ms: number) => {
+    const end = now + ms;
+    while (pending !== null && pending.at <= end) {
+      const due: { at: number; wake: () => void } = pending;
+      pending = null;
+      now = due.at;
+      due.wake();
+    }
+    now = end;
+  };
+  /** Moves the clock on without firing, then fires the one pending wake. */
+  const stall = (ms: number) => {
+    now += ms;
+    const due = pending;
+    pending = null;
+    due?.wake();
+  };
+  return {
+    controller,
+    frames,
+    advance,
+    stall,
+    isScheduled: () => pending !== null,
+  };
+}
+
+describe("the worker's run loop", () => {
+  it("runs 10 ticks per simulated second × speed, per wall second", () => {
+    for (const speed of [1, 2, 5, 10] as const) {
+      const { controller, advance } = harness();
+      controller.loadScenario("cache-down");
+      controller.setSpeed(speed);
+      controller.play();
+      advance(3_000);
+      // Within a wake of the exact count.
+      const expected = 3 * 10 * speed;
+      expect(controller.frame().tick).toBeGreaterThanOrEqual(
+        expected - Math.ceil((WAKE_INTERVAL_MS / 1000) * 10 * speed),
+      );
+      expect(controller.frame().tick).toBeLessThanOrEqual(expected);
+    }
+  });
+
+  it("every frame carries its tick and simulated time, matching its snapshot", () => {
+    const { controller, frames, advance } = harness();
+    controller.loadScenario("cache-down");
+    controller.setSpeed(10);
+    controller.play();
+    advance(1_000);
+    const ticking = frames.filter((f) => f.snapshot !== null);
+    expect(ticking.length).toBeGreaterThan(30);
+    for (const f of ticking) {
+      expect(f.snapshot!.tick).toBe(f.tick);
+      expect(f.snapshot!.timeSeconds).toBeCloseTo(f.timeSeconds, 12);
+      expect(f.timing.ticks).toBeGreaterThan(0);
+    }
+    // Strictly increasing, so the renderer can interpolate between two.
+    for (let i = 1; i < ticking.length; i++) {
+      expect(ticking[i]!.tick).toBeGreaterThan(ticking[i - 1]!.tick);
+    }
+  });
+
+  it("pause stops the ticks and the timer; play picks up from the same tick", () => {
+    const { controller, advance, isScheduled } = harness();
+    controller.loadScenario("ok");
+    controller.play();
+    advance(1_000);
+    controller.pause();
+    const paused = controller.frame().tick;
+    expect(isScheduled()).toBe(false);
+    advance(5_000);
+    expect(controller.frame().tick).toBe(paused);
+    controller.play();
+    advance(1_000);
+    expect(controller.frame().tick).toBeGreaterThan(paused);
+  });
+
+  it("step runs exactly one tick and leaves the run paused", () => {
+    const { controller, frames } = harness();
+    controller.loadScenario("ok");
+    controller.step();
+    controller.step();
+    expect(controller.frame().tick).toBe(2);
+    expect(controller.frame().playing).toBe(false);
+    expect(frames.at(-1)!.snapshot!.tick).toBe(2);
+  });
+
+  it("stops at durationSeconds as finished; restart or keep running", () => {
+    const { controller, advance } = harness();
+    controller.loadScenario("ok"); // 30 s
+    controller.setSpeed(10);
+    controller.play();
+    advance(10_000);
+    const end = controller.frame();
+    expect(end.tick).toBe(300);
+    expect(end.finished).toBe(true);
+    expect(end.playing).toBe(false);
+    controller.play(); // no effect once finished
+    controller.step();
+    expect(controller.frame().tick).toBe(300);
+
+    controller.keepRunning();
+    advance(1_000);
+    expect(controller.frame().tick).toBeGreaterThan(300);
+    expect(controller.frame().finished).toBe(false);
+    expect(controller.frame().snapshot!.totals.offeredRate).toBeCloseTo(9, 9);
+
+    controller.restart();
+    expect(controller.frame().tick).toBe(0);
+    expect(controller.frame().keepRunning).toBe(false);
+    expect(controller.frame().snapshot).toBeNull();
+  });
+
+  it("falls behind instead of spiralling when a wake comes late", () => {
+    const { controller, advance, stall } = harness();
+    controller.loadScenario("cache-down");
+    controller.setSpeed(10);
+    controller.play();
+    advance(1_000);
+    const before = controller.frame().tick;
+    // The next wake fires 5 s late (a stalled tab): it runs at most
+    // MAX_CATCH_UP_SECONDS of wall time's ticks, not 5 s of them.
+    stall(5_000);
+    const ran = controller.frame().tick - before;
+    expect(ran).toBe(MAX_CATCH_UP_SECONDS * 10 * 10);
+    // Then it carries on at the normal pace.
+    advance(1_000);
+    expect(controller.frame().tick - before - ran).toBeGreaterThan(90);
+  });
+});
+
+describe("player actions", () => {
+  it("apply between ticks, are logged with their tick, and change the next snapshot", () => {
+    const { controller } = harness();
+    controller.loadScenario("cache-down");
+    for (let i = 0; i < 50; i++) controller.step();
+    controller.act({ kind: "setDown", node: "db", down: true });
+    expect(controller.getActionLog()).toEqual([
+      { atTick: 50, action: { kind: "setDown", node: "db", down: true } },
+    ]);
+    expect(controller.frame().nodes.find((n) => n.id === "db")!.down).toBe(
+      true,
+    );
+    controller.step();
+    const db = controller
+      .frame()
+      .snapshot!.nodes.find((n) => n.nodeId === "db")!;
+    expect(db.down).toBe(true);
+  });
+
+  it("instances, rack-timeout and indexes show in the node state", () => {
+    const { controller } = harness();
+    controller.loadScenario("cache-down");
+    controller.act({ kind: "setInstances", node: "app1", instances: 4 });
+    controller.act({ kind: "setDropStale", node: "app1", dropStale: true });
+    const app1 = controller.frame().nodes.find((n) => n.id === "app1")!;
+    expect(app1).toMatchObject({
+      instances: 4,
+      dropStale: true,
+      canDropStale: true,
+    });
+    const db = controller.frame().nodes.find((n) => n.id === "db")!;
+    expect(db.canDropStale).toBe(false);
+    expect(() =>
+      controller.act({ kind: "setInstances", node: "app1", instances: -1 }),
+    ).toThrow();
+    expect(controller.getActionLog()).toHaveLength(2);
+  });
+
+  it("replaying the log gives exactly the snapshots of the live session", () => {
+    const { controller, frames, advance } = harness();
+    controller.loadScenario("cache-down");
+    controller.setSpeed(10);
+    controller.play();
+    advance(2_000);
+    controller.act({ kind: "setInstances", node: "app2", instances: 1 });
+    advance(3_000);
+    controller.act({ kind: "setDown", node: "cache", down: true });
+    controller.act({ kind: "setDropStale", node: "app3", dropStale: true });
+    advance(4_000);
+    controller.pause();
+    const live = new Map(
+      frames.filter((f) => f.snapshot).map((f) => [f.tick, f.snapshot!]),
+    );
+    const ticks = controller.frame().tick;
+    const replayed = replay(
+      parseScenario(cascadeCacheDown),
+      controller.getActionLog(),
+      ticks,
+    );
+    expect(replayed).toHaveLength(ticks);
+    for (const [tick, snapshot] of live) {
+      expect(replayed[tick - 1]).toEqual(snapshot);
+    }
+  });
+});
+
+describe("scenarios", () => {
+  it("lists every scenario it was given, with what the picker shows", () => {
+    const { controller } = harness();
+    const list = controller.listScenarios();
+    expect(list.map((s) => s.id).sort()).toEqual(["cache-down", "ok"]);
+    expect(list.find((s) => s.id === "ok")).toMatchObject({
+      durationSeconds: 30,
+      nodeCount: 1,
+    });
+  });
+
+  it("rejects unknown scenarios and speeds", () => {
+    const { controller } = harness();
+    expect(() => controller.loadScenario("nope")).toThrow(/Unknown scenario/);
+    expect(() => controller.setSpeed(3 as never)).toThrow(/Speed/);
+    expect(() => controller.play()).toThrow(/No scenario/);
+  });
+});
