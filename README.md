@@ -211,8 +211,16 @@ each with its source. The simulation model behind them is explained in
         action log for replays; lint boundary keeping the page to sim types;
         tick-time benchmark; GitHub Pages deploy
   - [ ] Place and wire components, engineer metrics panel
-- **M4. Town view:** cozy town, citizens whose activity drives traffic, citizen
-  happiness, zoom between town and data center.
+- **M4. Town view:** _(in progress)_
+  - [x] The bakery district, a first vertical slice and the default view:
+        Kenney's CC0 streets and trees with code-built cottages, bakery,
+        data center and citizens; citizens walk to the bakery at a sample
+        of the offered traffic, crowd outside it by Little's law, wait
+        under loading bubbles, leave with a heart, a check or a storm
+        cloud; the data center glows with load and pulses red when
+        overloaded; click it to zoom in (the roof lifts) to the data
+        center view. Tilt-shift, a low-quality mode, reduced motion
+  - [ ] More districts and services, citizen happiness
 - **M5. Level 1 end to end (Noticeboard website)** with full polish:
   animations, juice, sound.
 - **M6. Levels 2–5** (Bakery orders, Photo sharing, CouchCinema, Festival
