@@ -5,7 +5,10 @@ import loadBalancerJson from "../data/components/load-balancer.json";
 import queryProfilesJson from "../data/query-profiles.json";
 import queueJson from "../data/components/queue.json";
 import serverJson from "../data/components/server.json";
+import cardsJson from "../data/cards.json";
+import servicesJson from "../data/services.json";
 import simJson from "../data/sim.json";
+import unlocksJson from "../data/unlocks.json";
 
 /**
  * Where a default number comes from: a URL or a short citation
@@ -212,3 +215,85 @@ export const componentDefaults: {
   cdn: cdnJson,
   queue: queueJson,
 };
+
+/** A number or flag a content file sets for its own reasons, with why. */
+export interface Explained<T> {
+  readonly value: T;
+  readonly reason: string;
+}
+
+/**
+ * A town service the player builds for: where its traffic comes in (its
+ * door), what its data needs (the requirement checks) and the traffic its
+ * townsfolk send, as scenario clients without a target (the player's
+ * design connects the door to its first piece).
+ */
+export interface ServiceDefaults {
+  readonly id: string;
+  readonly name: string;
+  /** What the door on the data center floor is called. */
+  readonly door: string;
+  readonly description: string;
+  readonly requirements: Partial<
+    Record<
+      "needsTransactions" | "needsJoins" | "needsStrongConsistency",
+      Explained<boolean>
+    >
+  >;
+  readonly clients: readonly {
+    readonly id: string;
+    readonly rate:
+      | { readonly kind: "constant"; readonly rps: number }
+      | {
+          readonly kind: "piecewise";
+          readonly points: readonly {
+            readonly atSeconds: number;
+            readonly rps: number;
+          }[];
+        };
+    readonly mix: Partial<Record<"read" | "write" | "static", number>>;
+    readonly source: Source;
+  }[];
+}
+
+/** Every service, keyed by id. */
+export const serviceDefaults: Readonly<Record<string, ServiceDefaults>> =
+  servicesJson as Readonly<Record<string, ServiceDefaults>>;
+
+/** A tab of the build drawer: a job, not a product. */
+export interface CardTab {
+  readonly id: string;
+  readonly name: string;
+}
+
+/**
+ * A component as the build drawer offers it, in plain words: what it is,
+ * the real product, one strength, one weakness and what it is best for.
+ * Its numbers (price, sizes) come from the component's own content.
+ */
+export interface CardDefaults {
+  readonly component: string;
+  /** The tabs it shows under (a cache makes things faster and stores data). */
+  readonly tabs: readonly string[];
+  readonly name: string;
+  readonly product: string;
+  readonly strength: string;
+  readonly weakness: string;
+  readonly bestFor: string;
+}
+
+export const cardDefaults: {
+  readonly tabs: readonly CardTab[];
+  readonly cards: readonly CardDefaults[];
+} = cardsJson;
+
+/** Which cards a level offers, by component id. */
+export interface Unlocks {
+  /** The level the build drawer uses when none is named. */
+  readonly default: string;
+  readonly levels: Readonly<
+    Record<string, { readonly name: string; readonly cards: readonly string[] }>
+  >;
+}
+
+export const unlocks: Unlocks = unlocksJson;

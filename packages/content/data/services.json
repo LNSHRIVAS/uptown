@@ -1,0 +1,37 @@
+{
+  "bakery-orders": {
+    "id": "bakery-orders",
+    "name": "Bakery orders",
+    "door": "The bakery's door",
+    "description": "The bakery's order site: townsfolk browse the menu and their past orders, and place orders for pickup.",
+    "requirements": {
+      "needsTransactions": {
+        "value": true,
+        "reason": "Placing an order takes the payment, takes the loaves off the day's stock and records the order: all three or none, or a customer pays for bread that was never set aside. That is a transaction (\"bundles multiple steps into a single, all-or-nothing operation\", PostgreSQL docs, Tutorial, Transactions, https://www.postgresql.org/docs/current/tutorial-transactions.html)."
+      }
+    },
+    "clients": [
+      {
+        "id": "bakery",
+        "rate": { "kind": "constant", "rps": 35 },
+        "mix": { "read": 85, "write": 15 },
+        "source": "The lunchtime rush of missing-index.json, held steady: 35 req/s. Mix: 85% reads (menus, orders, order history) and 15% writes (placing an order), a shop's site browsed more than it is bought from."
+      }
+    ]
+  },
+  "noticeboard": {
+    "id": "noticeboard",
+    "name": "Town noticeboard",
+    "door": "The noticeboard",
+    "description": "The town's noticeboard website: everyone reads it, nobody writes much.",
+    "requirements": {},
+    "clients": [
+      {
+        "id": "readers",
+        "rate": { "kind": "constant", "rps": 10 },
+        "mix": { "read": 100 },
+        "source": "The morning rush on the town noticeboard at its peak, 10 page views a second, each one HTML page the app renders (cdn-static-no-cdn.json's pages client)."
+      }
+    ]
+  }
+}
