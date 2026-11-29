@@ -246,7 +246,7 @@ describe("metric rows", () => {
     const byTech = new Map(rows.map((r) => [r.tech, r]));
     expect(byTech.get("lookup time p50")).toMatchObject({
       label: "Own lookup",
-      value: "1 ms",
+      value: "0.7 ms",
     });
     expect(byTech.get("response time R")).toMatchObject({
       label: "Response with misses",

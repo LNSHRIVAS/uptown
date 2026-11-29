@@ -7,9 +7,11 @@ export const rate = (x: number) => `${x.toFixed(x < 10 ? 2 : 1)} req/s`;
 export const ms = (x: number | null) =>
   x === null
     ? "—"
-    : x < 1_000
-      ? `${x.toFixed(0)} ms`
-      : `${(x / 1000).toFixed(2)} s`;
+    : x < 10
+      ? `${x.toFixed(1)} ms`
+      : x < 1_000
+        ? `${x.toFixed(0)} ms`
+        : `${(x / 1000).toFixed(2)} s`;
 
 export const percent = (fraction: number) => `${(100 * fraction).toFixed(1)}%`;
 
