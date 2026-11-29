@@ -2,6 +2,7 @@
 // choices. It holds frames as received and computes nothing from them.
 import type { Remote } from "comlink";
 import { create } from "zustand";
+import type { Quality } from "./scene/town/townTheme";
 import {
   connectSimWorker,
   frameListener,
@@ -27,6 +28,20 @@ interface UiState {
   /** Whether the side panel is open. */
   readonly panelOpen: boolean;
   readonly setPanelOpen: (open: boolean) => void;
+  /**
+   * Which view the scene shows: the town, the zoom into the data center
+   * building (and back out), or the data center inside it.
+   */
+  readonly view: View;
+  readonly setView: (view: View) => void;
+  /** Render quality: "low" draws fewer citizens, no tilt-shift and simpler shadows. */
+  readonly quality: Quality;
+  readonly setQuality: (quality: Quality) => void;
+  /** The player asked for less motion (prefers-reduced-motion). */
+  readonly reducedMotion: boolean;
+  /** Whether the opening hint was dismissed (or done: the player went inside). */
+  readonly hintDone: boolean;
+  readonly setHintDone: (done: boolean) => void;
   /** The last error the worker reported (e.g. a refused action). */
   readonly error: string | null;
   readonly setError: (error: string | null) => void;
@@ -42,14 +57,41 @@ export const useUi = create<UiState>()((set) => ({
   setHovered: (hovered) => set({ hovered }),
   selected: null,
   setSelected: (selected) => set({ selected }),
-  // Open where there is room for it beside the scene.
-  panelOpen:
-    typeof window === "undefined" ||
-    window.matchMedia("(min-width: 900px)").matches,
+  // Collapsed at first: the scene is the game.
+  panelOpen: false,
   setPanelOpen: (panelOpen) => set({ panelOpen }),
+  view: "town",
+  // Leaving the data center closes its engineer panel.
+  setView: (view) =>
+    set(
+      view === "town" || view === "leaving"
+        ? { view, selected: null, hovered: null }
+        : { view },
+    ),
+  quality: "high",
+  setQuality: (quality) => set({ quality }),
+  reducedMotion:
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  hintDone: false,
+  setHintDone: (hintDone) => set({ hintDone }),
   error: null,
   setError: (error) => set({ error }),
 }));
+
+if (typeof window !== "undefined") {
+  window
+    .matchMedia("(prefers-reduced-motion: reduce)")
+    .addEventListener("change", (e) =>
+      useUi.setState({ reducedMotion: e.matches }),
+    );
+}
+
+/** The scene's views: the town, zooming in or out, or the data center inside. */
+export type View = "town" | "entering" | "datacenter" | "leaving";
+
+/** The opening scenario: the bakery's slow website, for the player to fix. */
+export const OPENING_SCENARIO = "missing-index";
 
 let worker: Remote<SimWorkerApi> | null = null;
 
@@ -92,10 +134,17 @@ export function send(call: (api: Remote<SimWorkerApi>) => Promise<unknown>) {
   );
 }
 
-/** Loads the scenario list, then the first scenario. */
+/**
+ * Loads the scenario list, then the opening state: the missing-index
+ * scenario in the town view with its scripted events off (the player
+ * makes the fix), playing.
+ */
 export async function startUp(): Promise<void> {
   const scenarios = await sim().listScenarios();
   useUi.setState({ scenarios });
-  const first = scenarios[0];
-  if (first !== undefined) await sim().loadScenario(first.id);
+  const opening =
+    scenarios.find((s) => s.id === OPENING_SCENARIO) ?? scenarios[0];
+  if (opening === undefined) return;
+  await sim().loadScenario(opening.id, { scriptedEvents: false });
+  await sim().play();
 }

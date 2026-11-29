@@ -1,22 +1,25 @@
 import { DataCenterView } from "./scene/DataCenterView";
+import { TownView } from "./scene/town/TownView";
 import { Controls } from "./ui/Controls";
 import { EngineerPanel } from "./ui/EngineerPanel";
 import { Finished } from "./ui/Finished";
 import { Hud } from "./ui/Hud";
 import { NodeList } from "./ui/NodeList";
+import { QualityPicker } from "./ui/QualityPicker";
 import { ScenarioPicker } from "./ui/ScenarioPicker";
 import { TotalsReadout } from "./ui/TotalsReadout";
 import { useUi } from "./store";
 
-// The scene is the main view and fills the window. The brand and the HUD
-// float over it; the controls are a slim side panel that slides away. On a
-// wide window the open panel docks beside the scene, so nothing hides
-// behind it; on a narrow one it slides over the scene, closed at first.
-// The engineer panel (a clicked node) docks on the left the same way.
+// The scene always fills the window: the town by default, the data center
+// once the player clicks its building (the camera zooms in, the roof lifts
+// and the data center view fades in over it). The brand and the HUD float
+// along the top; the controls panel and the engineer panel float over the
+// scene, collapsed at first, and never squeeze it.
 export function App() {
   const error = useUi((s) => s.error);
   const open = useUi((s) => s.panelOpen);
   const setOpen = useUi((s) => s.setPanelOpen);
+  const view = useUi((s) => s.view);
   const engineer = useUi(
     (s) =>
       s.selected !== null &&
@@ -27,16 +30,28 @@ export function App() {
       className="app"
       data-panel={open ? "open" : "closed"}
       data-engineer={engineer ? "open" : "closed"}
+      data-view={view}
     >
       <section className="canvas">
-        <DataCenterView />
+        <TownView active={view !== "datacenter"} />
+        <DataCenterLayer />
       </section>
       <header className="brand">
         <h1>Uptown</h1>
         <p className="tagline">Keep your town up.</p>
       </header>
       <Hud />
-      <EngineerPanel />
+      <Hint />
+      {view === "datacenter" && <EngineerPanel />}
+      {view === "datacenter" && (
+        <button
+          type="button"
+          className="back-to-town"
+          onClick={() => useUi.getState().setView("leaving")}
+        >
+          ‹ Back to town
+        </button>
+      )}
       <button
         type="button"
         className="panel-toggle"
@@ -57,7 +72,45 @@ export function App() {
         )}
         <TotalsReadout />
         <NodeList />
+        <QualityPicker />
       </aside>
+    </div>
+  );
+}
+
+/**
+ * The data center view, over the town: mounted once the zoom has landed
+ * inside the building, it fades in (style.css) and fades out again as the
+ * camera pulls back, and is gone in the town.
+ */
+function DataCenterLayer() {
+  const view = useUi((s) => s.view);
+  if (view !== "datacenter" && view !== "leaving") return null;
+  return (
+    <div className="dc-layer" data-leaving={view === "leaving"}>
+      <DataCenterView />
+    </div>
+  );
+}
+
+/** The opening hint, in the town until the player goes inside (or closes it). */
+function Hint() {
+  const done = useUi((s) => s.hintDone);
+  const view = useUi((s) => s.view);
+  const id = useUi((s) => s.frame?.scenario.id);
+  if (done || view !== "town" || id !== "missing-index") return null;
+  return (
+    <div className="hint" role="note">
+      <span>
+        The bakery&rsquo;s website is slow. Look inside the data center.
+      </span>
+      <button
+        type="button"
+        aria-label="Dismiss hint"
+        onClick={() => useUi.getState().setHintDone(true)}
+      >
+        ×
+      </button>
     </div>
   );
 }
