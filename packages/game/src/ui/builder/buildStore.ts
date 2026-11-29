@@ -127,6 +127,7 @@ export function openBuild(): void {
 
 export function closeBuild(): void {
   useBuild.setState({ active: false, selection: null, drag: null });
+  useUi.getState().setSelected(null);
 }
 
 /** An empty room for a service (the bakery by default). */
