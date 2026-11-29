@@ -148,3 +148,37 @@ describe("server component defaults from @uptown/content", () => {
     expect(app.p50Ms).toBeLessThan(200 + 560 * Math.LN2);
   });
 });
+
+describe("cache component defaults", () => {
+  const cache = componentSpecFromContent(componentDefaults.cache);
+  const server = componentSpecFromContent(componentDefaults.server);
+  const capacity = (s: typeof cache) =>
+    (s.concurrencyPerInstance * 1000) / s.serviceTimeMs;
+
+  it("answers in under a millisecond, with Redis-benchmark throughput", () => {
+    expect(cache.serviceTimeMs).toBeLessThan(1);
+    // ~72,000 req/s from redis-benchmark (50 clients, no pipelining).
+    expect(capacity(cache)).toBeGreaterThan(50_000);
+    expect(capacity(cache)).toBeLessThan(200_000);
+    expect(capacity(cache)).toBeGreaterThan(1_000 * capacity(server));
+  });
+
+  it("has a default hit rate inside its sourced range, and fails open", () => {
+    const { hitRate } = componentDefaults.cache;
+    expect(hitRate).toBeDefined();
+    expect(hitRate!.min).toBeGreaterThan(0.5);
+    expect(hitRate!.max).toBeLessThanOrEqual(1);
+    expect(hitRate!.value).toBeGreaterThanOrEqual(hitRate!.min);
+    expect(hitRate!.value).toBeLessThanOrEqual(hitRate!.max);
+    expect(cache.hitRate).toBe(hitRate!.value);
+    expect(cache.failOpen).toBe(true);
+    // Other components answer nothing themselves and fail closed.
+    expect(server.hitRate).toBe(0);
+    expect(server.failOpen).toBe(false);
+  });
+
+  it("gives up on a slow cache long before an app server's own timeout", () => {
+    expect(cache.timeoutMs).toBeGreaterThan(100 * cache.serviceTimeMs);
+    expect(cache.timeoutMs).toBeLessThan(server.timeoutMs);
+  });
+});
