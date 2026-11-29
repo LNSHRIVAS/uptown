@@ -51,7 +51,7 @@ describe("missing-index in the town", () => {
     // Little's law: ~35 req/s × ~15 s in the system, hundreds waiting.
     expect(look.waiting).toBeGreaterThan(300);
     expect(look.crowd).toBe(townTheme.crowd.max.high);
-    expect(look.loading).toBe(1);
+    expect(look.loading).toBe(townTheme.loading.maxShare);
     expect(look.stats.errorShare).toBeGreaterThan(0.2);
     expect(look.icon).toBe("check");
     expect(dc.overloaded).toBe(true);

@@ -172,16 +172,20 @@ describe("loadingShare", () => {
     expect(loadingShare(200, 300)).toBe(0);
   });
 
-  it("puts bubbles over most of the crowd when the median is slow", () => {
-    expect(loadingShare(townTheme.loading.slowMs, null)).toBe(1);
-    expect(loadingShare(1200, 1300)).toBeGreaterThan(0.2);
-    expect(loadingShare(1200, 1300)).toBeLessThan(1);
+  it("puts bubbles over at most about a quarter of the crowd when the median is slow", () => {
+    const most = townTheme.loading.maxShare;
+    expect(most).toBeGreaterThan(0.15);
+    expect(most).toBeLessThanOrEqual(0.3);
+    expect(loadingShare(townTheme.loading.slowMs, null)).toBe(most);
+    expect(loadingShare(60_000, 60_000)).toBe(most);
+    expect(loadingShare(1200, 1300)).toBeGreaterThan(0.2 * most);
+    expect(loadingShare(1200, 1300)).toBeLessThan(most);
   });
 
-  it("shows some bubbles for a slow tail alone, at most half", () => {
+  it("shows some bubbles for a slow tail alone, at most half as many", () => {
     const share = loadingShare(200, 10_000);
     expect(share).toBeGreaterThan(0);
-    expect(share).toBeLessThanOrEqual(0.5);
+    expect(share).toBeLessThanOrEqual(0.5 * townTheme.loading.maxShare);
   });
 
   it("shows none when nothing succeeds (those citizens leave under clouds)", () => {
@@ -271,7 +275,7 @@ describe("serviceLook", () => {
     const look = serviceLook(s, "lb", true);
     expect(look.waiting).toBeCloseTo(490);
     expect(look.crowd).toBe(townTheme.crowd.max.high);
-    expect(look.loading).toBe(1);
+    expect(look.loading).toBe(townTheme.loading.maxShare);
     expect(look.icon).toBe("check");
     expect(look.stats.errorShare).toBeCloseTo(0.28);
   });

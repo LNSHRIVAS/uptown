@@ -38,8 +38,12 @@ export function Controls() {
         Restart
       </button>
       <span className="time">
-        {clock(frame.timeSeconds)} / {clock(frame.scenario.durationSeconds)} ·
-        tick {frame.tick}
+        {clock(frame.timeSeconds)}
+        {/* A run that keeps going has no end to count towards. */}
+        {!frame.keepRunning && (
+          <> / {clock(frame.scenario.durationSeconds)}</>
+        )}{" "}
+        · tick {frame.tick}
       </span>
     </div>
   );

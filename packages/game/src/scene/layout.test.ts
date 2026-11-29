@@ -8,6 +8,7 @@ import {
   clampTarget,
   countCrossings,
   fitView,
+  insetsFrom,
   instanceUnits,
   layoutScene,
   pitch,
@@ -450,6 +451,67 @@ describe("camera", () => {
     // Centred: the margins left and right match, and top and bottom.
     expect(Math.min(...xs)).toBeCloseTo(viewport.width - Math.max(...xs));
     expect(Math.min(...ys)).toBeCloseTo(viewport.height - Math.max(...ys));
+  });
+
+  it("fits the nodes in the space the panels leave free, centred there", () => {
+    const layout = layoutScene(cascade);
+    const insets = { left: 380, right: 0, top: 60, bottom: 70 };
+    const view = fitView(layout.nodes, viewport, theme, insets);
+    const free = fitView(layout.nodes, {
+      width: viewport.width - 380,
+      height: viewport.height - 130,
+    });
+    // The same zoom as a canvas the size of the free part...
+    expect(view.zoom).toBeCloseTo(free.zoom);
+    // ...and the nodes' middle lands in the free part's middle.
+    const r = theme.camera.fitNodeRadius;
+    const t = screenOffset(view.target);
+    const xs: number[] = [];
+    for (const n of layout.nodes)
+      for (const du of [-r, r]) {
+        const s = screenOffset(toWorld({ u: n.u + du, v: n.v }));
+        xs.push(viewport.width / 2 + (s.right - t.right) * view.zoom);
+      }
+    const mid = (Math.min(...xs) + Math.max(...xs)) / 2;
+    expect(mid).toBeCloseTo(380 + (viewport.width - 380) / 2, 0);
+    for (const x of xs) expect(x).toBeGreaterThan(380);
+  });
+
+  it("fits the whole room when given its floor", () => {
+    const layout = layoutScene(cascade);
+    const nodesOnly = fitView(layout.nodes, viewport);
+    const room = fitView(
+      layout.nodes,
+      viewport,
+      theme,
+      undefined,
+      layout.floor,
+    );
+    expect(room.zoom).toBeLessThan(nodesOnly.zoom);
+  });
+
+  it("charges each panel to the edge it sits against", () => {
+    const vp = { width: 1440, height: 900 };
+    const insets = insetsFrom(vp, [
+      // The engineer panel, a tall card on the left.
+      { left: 12, top: 54, right: 380, bottom: 580 },
+      // The controls panel, the full height on the right.
+      { left: 1088, top: 0, right: 1440, bottom: 900 },
+      // The HUD, along the top.
+      { left: 504, top: 10, right: 935, bottom: 52 },
+      // The back-to-town button, at the bottom.
+      { left: 646, top: 846, right: 794, bottom: 884 },
+      // Something off screen, and something in the middle: ignored.
+      { left: -300, top: 0, right: -10, bottom: 900 },
+      { left: 600, top: 400, right: 800, bottom: 500 },
+    ]);
+    expect(insets).toEqual({ left: 380, right: 352, top: 52, bottom: 54 });
+    expect(insetsFrom(vp, [])).toEqual({
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+    });
   });
 
   it("zooms in on a small data center and out on a big one, within the range", () => {

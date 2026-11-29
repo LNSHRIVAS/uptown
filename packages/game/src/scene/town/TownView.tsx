@@ -32,7 +32,7 @@ import { Citizens } from "./Citizens";
 import { DataCenterBuilding } from "./DataCenterBuilding";
 import { TiltShift } from "./TiltShift";
 import { TownGround } from "./TownModels";
-import { bakeryDistrict, type TownLayout } from "./townLayout";
+import { bakeryDistrict, tileCentre, type TownLayout } from "./townLayout";
 import { townTheme } from "./townTheme";
 import { easeInOut, poseAt, zoomProgress, type CameraPose } from "./transition";
 
@@ -52,8 +52,9 @@ export function TownView({ active }: { readonly active: boolean }) {
         flat
         shadows={{ type: quality === "low" ? PCFShadowMap : PCFSoftShadowMap }}
         dpr={quality === "low" ? 1 : [1, 2]}
-        // Hidden behind the data center view: stop drawing.
-        frameloop={active ? "always" : "never"}
+        // Under the data center view: stop animating, but keep the last
+        // frame (redrawn on a resize), the town seen round the room.
+        frameloop={active ? "always" : "demand"}
         onPointerMissed={() => (document.body.style.cursor = "")}
       >
         <Suspense fallback={null}>
@@ -123,24 +124,58 @@ function Town({
   );
 }
 
-/** Pixels per world unit that fit the whole district in the canvas. */
-function fitZoom(
-  layout: TownLayout,
+/** A box on the ground, in world units, and how tall what stands in it is. */
+interface GroundBox {
+  readonly x0: number;
+  readonly z0: number;
+  readonly x1: number;
+  readonly z1: number;
+  readonly bottom: number;
+  readonly top: number;
+}
+
+/** The whole district, plinth included. */
+function districtBox(layout: TownLayout): GroundBox {
+  const hw = layout.width / 2 + townTheme.plinth.margin;
+  const hd = layout.depth / 2 + townTheme.plinth.margin;
+  return {
+    x0: -hw,
+    z0: -hd,
+    x1: hw,
+    z1: hd,
+    bottom: -townTheme.plinth.depth,
+    top: 1.6,
+  };
+}
+
+/** The opening frame: the bakery, the plaza and the data center (townTheme.camera.focus). */
+function focusBox(layout: TownLayout): GroundBox {
+  const f = townTheme.camera.focus;
+  const a = tileCentre(f.i0, f.j0);
+  const b = tileCentre(f.i1, f.j1);
+  void layout;
+  return { x0: a.x, z0: a.z, x1: b.x, z1: b.z, bottom: 0, top: 1.2 };
+}
+
+/**
+ * The zoom (pixels per world unit) that fits a box in the canvas, and the
+ * ground point to aim at so it sits in the middle (below the HUD).
+ */
+function fitBox(
+  box: GroundBox,
   camera: OrthographicCamera,
   size: { width: number; height: number },
-): number {
+): { zoom: number; x: number; z: number } {
   camera.updateMatrixWorld();
   const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
   const up = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-  const hw = layout.width / 2 + townTheme.plinth.margin;
-  const hd = layout.depth / 2 + townTheme.plinth.margin;
   let minR = Infinity;
   let maxR = -Infinity;
   let minU = Infinity;
   let maxU = -Infinity;
-  for (const x of [-hw, hw])
-    for (const z of [-hd, hd])
-      for (const y of [-townTheme.plinth.depth, 1.6]) {
+  for (const x of [box.x0, box.x1])
+    for (const z of [box.z0, box.z1])
+      for (const y of [box.bottom, box.top]) {
         const v = new Vector3(x, y, z);
         const r = v.dot(right);
         const u = v.dot(up);
@@ -150,10 +185,20 @@ function fitZoom(
         maxU = Math.max(maxU, u);
       }
   const pad = townTheme.camera.fitPaddingPx * 2;
-  return Math.min(
+  const hud = 60;
+  const zoom = Math.min(
     (size.width - pad) / (maxR - minR),
-    (size.height - pad - 60) / (maxU - minU),
+    (size.height - pad - hud) / (maxU - minU),
   );
+  // The box's middle on screen, from the camera's current aim (the
+  // origin), moved down by half the HUD, back onto the ground along the
+  // view direction.
+  const midR = (minR + maxR) / 2;
+  const midU = (maxU + minU) / 2 + hud / 2 / zoom;
+  const p = right.clone().multiplyScalar(midR).addScaledVector(up, midU);
+  // Slide along the view direction to the ground (y = 0).
+  const k = p.y / DIRECTION.y;
+  return { zoom, x: p.x - DIRECTION.x * k, z: p.z - DIRECTION.z * k };
 }
 
 /**
@@ -196,21 +241,11 @@ function CameraRig({ layout }: { readonly layout: TownLayout }) {
     camera.near = 0.1;
     camera.far = townTheme.camera.distance * 4;
     place({ x: 0, z: 0, zoom: 40 });
-    fit.current = fitZoom(layout, camera, size);
+    // The whole district sets the zoom limits and the zoom into the data
+    // center; the opening frame is the story's two places, closer in.
+    fit.current = fitBox(districtBox(layout), camera, size).zoom;
     setFitted(fit.current);
-    // A narrow (phone) window: closer in, on the bakery and the data center.
-    const narrow = size.width < townTheme.camera.narrowPx;
-    const b = layout.services[0]?.door ?? { x: 0, z: 0 };
-    const dc = layout.dataCenter.centre;
-    place(
-      narrow
-        ? {
-            x: (b.x + dc.x) / 2 - 1,
-            z: (b.z + dc.z) / 2,
-            zoom: fit.current * townTheme.camera.narrowZoomFactor,
-          }
-        : { x: 0, z: 0, zoom: fit.current },
-    );
+    place(fitBox(focusBox(layout), camera, size));
     controls.current?.update();
     // place reads only refs and the camera
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -347,12 +382,8 @@ function LabelTracker({
   const anchors = useMemo(() => {
     const b = layout.services[0]!;
     const dc = layout.dataCenter.centre;
-    const centre = {
-      x: b.i - (layout.width - 1) / 2,
-      z: b.j - (layout.depth - 1) / 2,
-    };
     return new Map([
-      ["bakery", new Vector3(centre.x, 1.05, centre.z)],
+      ["bakery", new Vector3(b.centre.x, 1.25, b.centre.z)],
       ["data-center", new Vector3(dc.x, 1.15, dc.z)],
     ]);
   }, [layout]);

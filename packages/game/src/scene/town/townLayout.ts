@@ -6,11 +6,13 @@
 // east and z south, so the camera (from the south-east) sees the fronts.
 import { townTheme as defaultTheme, type TownTheme } from "./townTheme";
 
-/** The Kenney models the town uses (scenes in public/models/town.glb). Buildings are code-built (town/cottages.ts). */
+/**
+ * The Kenney ground tiles (scenes in public/models/town.glb). Houses are
+ * Kenney models too (`House.model`), trees and small things are props
+ * (town/townProps.ts), the bakery and the data center are code-built.
+ */
 export type TileModel =
   | "grass"
-  | "grass-trees"
-  | "grass-trees-tall"
   | "pavement"
   | "pavement-fountain"
   | "road-straight"
@@ -34,7 +36,9 @@ export interface Tile {
 
 export interface House {
   readonly id: string;
-  /** Its cottage style (townTheme.cottages.styles), by index. */
+  /** Its Kenney model (a key of townTheme.houses.models). */
+  readonly model: string;
+  /** Its colours (townTheme.houses.styles), by index. */
   readonly style: number;
   readonly i: number;
   readonly j: number;
@@ -47,8 +51,12 @@ export interface House {
 export interface ServiceBuilding {
   readonly id: string;
   readonly name: string;
+  /** Its tiles: from (i, j), `w` along x. */
   readonly i: number;
   readonly j: number;
+  readonly w: number;
+  /** The middle of its tiles. */
+  readonly centre: Point;
   readonly turns: number;
   readonly door: Point;
   /**
@@ -79,6 +87,9 @@ export interface TownLayout {
   readonly routes: ReadonlyMap<string, readonly Point[]>;
 }
 
+/** The bakery's door, west of centre by this share of its width, towards the waiting line. */
+export const BAKERY_DOOR = 0.3;
+
 const W = 12;
 const D = 10;
 /** Main street (along x), the front street (along x) and the cross street (along z). */
@@ -94,28 +105,8 @@ export const tileCentre = (i: number, j: number): Point => ({
 /** The district's tiles, row by row: what is on every cell. */
 function tiles(): Tile[] {
   const out: Tile[] = [];
-  // Ground everywhere first; buildings stand on grass or pavement.
-  const trees = new Set([
-    "0,0",
-    "2,0",
-    "5,0",
-    "10,0",
-    "11,1",
-    "1,1",
-    "0,5",
-    "3,5",
-    "5,6",
-    "1,6",
-    "0,9",
-    "4,9",
-    "9,9",
-    "7,5",
-    "9,6",
-    "8,7",
-    "11,5",
-    "11,3",
-  ]);
-  const tall = new Set(["0,0", "5,0", "11,1", "3,5", "7,5", "8,7", "11,5"]);
+  // Ground everywhere first; buildings stand on grass or pavement, trees
+  // and the plaza's benches are props (townProps.ts).
   const square = new Set([
     "7,1",
     "8,1",
@@ -159,28 +150,31 @@ function tiles(): Tile[] {
         });
         continue;
       }
-      if (trees.has(key)) {
-        out.push({
-          model: tall.has(key) ? "grass-trees-tall" : "grass-trees",
-          i,
-          j,
-          turns: (i + j) % 4,
-        });
-        continue;
-      }
       out.push({ model: "grass", i, j, turns: 0 });
     }
   }
   return out;
 }
 
-/** Each house's cottage style, so neighbours differ. */
+/** Each house's model and colours, so neighbours differ. */
+const HOUSE_MODELS = [
+  "building-type-c",
+  "building-type-h",
+  "building-type-k",
+  "building-type-a",
+  "building-type-i",
+  "building-type-e",
+  "building-type-g",
+  "building-type-k",
+  "building-type-i",
+  "building-type-c",
+];
 const HOUSE_STYLES = [0, 1, 2, 3, 4, 2, 0, 4, 1, 3];
 
-/** The doorstep in front of a building on tile (i, j) facing south (+z). */
-function doorOf(i: number, j: number, t: TownTheme): Point {
+/** The doorstep in front of a building on tile (i, j) facing south (+z), `dx` along x. */
+function doorOf(i: number, j: number, t: TownTheme, dx = 0): Point {
   const c = tileCentre(i, j);
-  return { x: c.x, z: c.z + t.citizens.doorstep };
+  return { x: c.x + dx, z: c.z + t.citizens.doorstep };
 }
 
 function houses(t: TownTheme): House[] {
@@ -197,22 +191,32 @@ function houses(t: TownTheme): House[] {
     [3, 7],
     [4, 7],
   ];
-  return cells.map(([i, j], k) => ({
-    id: `house-${k + 1}`,
-    style: HOUSE_STYLES[k]!,
-    i,
-    j,
-    turns: 0,
-    door: doorOf(i, j, t),
-  }));
+  return cells.map(([i, j], k) => {
+    const model = HOUSE_MODELS[k]!;
+    const dx = (t.houses.models[model] ?? 0) * t.houses.scale;
+    return {
+      id: `house-${k + 1}`,
+      model,
+      style: HOUSE_STYLES[k]!,
+      i,
+      j,
+      turns: 0,
+      door: doorOf(i, j, t, dx),
+    };
+  });
 }
 
 function bakery(t: TownTheme): ServiceBuilding {
+  // Two tiles wide, on main street's north side by the plaza.
   const i = 10;
   const j = 3;
+  const w = 2;
+  const centre = { x: tileCentre(i, j).x + (w - 1) / 2, z: tileCentre(i, j).z };
   // Its door is west of centre (cottages.ts), towards the waiting line.
-  const front = doorOf(i, j, t);
-  const door = { x: front.x - t.cottages.bakery.width * 0.28, z: front.z };
+  const door = {
+    x: centre.x - t.cottages.bakery.width * BAKERY_DOOR,
+    z: centre.z + t.citizens.doorstep,
+  };
   const c = t.crowd;
   // The line: west along main street's north sidewalk, from the door.
   const walk = tileCentre(i, MAIN_J).z - t.citizens.sidewalk;
@@ -239,6 +243,8 @@ function bakery(t: TownTheme): ServiceBuilding {
     name: "Bakery",
     i,
     j,
+    w,
+    centre,
     turns: 0,
     door,
     crowdSlots: [...line, ...cluster],
@@ -340,7 +346,8 @@ export function occupied(layout: TownLayout): Map<string, string> {
     out.set(key, was === undefined ? what : `${was}+${what}`);
   };
   for (const h of layout.houses) put(h.i, h.j, h.id);
-  for (const s of layout.services) put(s.i, s.j, s.id);
+  for (const s of layout.services)
+    for (let di = 0; di < s.w; di++) put(s.i + di, s.j, s.id);
   const dc = layout.dataCenter;
   for (let di = 0; di < dc.w; di++)
     for (let dj = 0; dj < dc.d; dj++) put(dc.i + di, dc.j + dj, "data-center");

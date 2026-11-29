@@ -26,3 +26,6 @@ pnpm-debug.log*
 *.swp
 .DS_Store
 Thumbs.db
+
+# Kenney source zips (the full kits), kept locally: commit only the models the town uses
+packages/game/assets/kenney/

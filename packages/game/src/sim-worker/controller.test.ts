@@ -144,6 +144,23 @@ describe("the worker's run loop", () => {
     expect(controller.frame().snapshot).toBeNull();
   });
 
+  it("with scripted events off, keeps running past durationSeconds", () => {
+    const { controller, advance } = harness();
+    controller.loadScenario("ok", { scriptedEvents: false }); // 30 s
+    expect(controller.frame().keepRunning).toBe(true);
+    controller.setSpeed(10);
+    controller.play();
+    advance(5_000); // 50 simulated seconds
+    const f = controller.frame();
+    expect(f.tick).toBeGreaterThan(300);
+    expect(f.finished).toBe(false);
+    expect(f.playing).toBe(true);
+    // The clients hold the rate they had at the end.
+    expect(f.snapshot!.totals.offeredRate).toBeCloseTo(9, 9);
+    controller.restart();
+    expect(controller.frame().keepRunning).toBe(true);
+  });
+
   it("falls behind instead of spiralling when a wake comes late", () => {
     const { controller, advance, stall } = harness();
     controller.loadScenario("cache-down");

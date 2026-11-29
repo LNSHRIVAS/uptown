@@ -1,13 +1,10 @@
-// The town's cottages, built in code from boxes and a gabled roof: each
-// cottage is a few parts (walls, roof, door, windows, chimney), placed on
-// its tile facing the street (+z). Pure data, so the instancing component
+// The bakery, built in code from boxes and a gabled roof (the houses are
+// Kenney models): a few parts (walls, roof, door, windows, chimney),
+// placed on its tiles facing the street (+z). Pure data, so the instancing component
 // (Cottages.tsx) only copies it into instanced meshes, and the tests can
 // check that every cottage fits its tile and faces its street.
-import { tileCentre, type TownLayout } from "./townLayout";
+import { BAKERY_DOOR, type Point, type TownLayout } from "./townLayout";
 import { townTheme as defaultTheme, type TownTheme } from "./townTheme";
-
-/** The bakery's door, west of centre (by its width), towards the waiting line. */
-export const BAKERY_DOOR = 0.28;
 
 export type CottagePartKind = "walls" | "roof" | "door" | "window" | "chimney";
 
@@ -35,16 +32,14 @@ export interface CottageStyle {
   readonly chimney: boolean;
 }
 
-/** A cottage of a style on tile (i, j), front to +z. `shopWindow` for the bakery. */
+/** A cottage of a style on its tiles' centre, front to +z. `shopWindow` for the bakery. */
 export function cottageParts(
-  i: number,
-  j: number,
+  centre: Point,
   style: CottageStyle,
   shopWindow = false,
   t: TownTheme = defaultTheme,
 ): CottagePart[] {
   const c = t.cottages;
-  const centre = tileCentre(i, j);
   const { width: w, depth: d, wall: h } = style;
   // The walls stand back from the street a little, leaving a front step.
   const z = centre.z - 0.5 + c.setback + 0.5 - (1 - d) / 2 + 0.06;
@@ -67,8 +62,8 @@ export function cottageParts(
       x: shopWindow ? x - w * BAKERY_DOOR : x,
       y: 0.11,
       z: front + 0.006,
-      sx: 0.11,
-      sy: 0.22,
+      sx: shopWindow ? 0.16 : 0.11,
+      sy: shopWindow ? 0.3 : 0.22,
       sz: 0.02,
       color: c.door,
     },
@@ -77,10 +72,10 @@ export function cottageParts(
     parts.push({
       kind: "window",
       x: x + w * 0.14,
-      y: 0.17,
+      y: 0.2,
       z: front + 0.006,
-      sx: w * 0.46,
-      sy: 0.16,
+      sx: w * 0.5,
+      sy: 0.2,
       sz: 0.02,
       color: c.window,
     });
@@ -122,18 +117,12 @@ export function cottageParts(
   return parts;
 }
 
-/** Every cottage in the town: the houses and the service buildings. */
+/** Every code-built cottage in the town: the service buildings. */
 export function townCottages(
   layout: TownLayout,
   t: TownTheme = defaultTheme,
 ): CottagePart[] {
-  const styles = t.cottages.styles;
-  return [
-    ...layout.houses.flatMap((h) =>
-      cottageParts(h.i, h.j, styles[h.style % styles.length]!, false, t),
-    ),
-    ...layout.services.flatMap((s) =>
-      cottageParts(s.i, s.j, t.cottages.bakery, true, t),
-    ),
-  ];
+  return layout.services.flatMap((s) =>
+    cottageParts(s.centre, t.cottages.bakery, true, t),
+  );
 }

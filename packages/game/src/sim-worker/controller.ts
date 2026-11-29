@@ -216,7 +216,10 @@ export function createController(deps: ControllerDeps): Controller {
     snapshot = null;
     history = emptyHistory;
     log = [];
-    keepRunning = false;
+    // Without scripted events the player is playing, not watching a
+    // replay: the run never stops at durationSeconds, the clients hold
+    // their last rate (advanceScenario) until the player restarts.
+    keepRunning = !events;
   }
 
   return {

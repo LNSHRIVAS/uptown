@@ -21,14 +21,17 @@ describe("the bakery district", () => {
     expect(keys.size).toBe(town.width * town.depth);
   });
 
-  it("has 8–12 houses, a bakery, a park, a square and the data center", () => {
+  it("has 8–12 houses of several kinds, a two-tile bakery, a plaza and the data center", () => {
     expect(town.houses.length).toBeGreaterThanOrEqual(8);
     expect(town.houses.length).toBeLessThanOrEqual(12);
-    expect(town.services.map((s) => s.id)).toEqual(["bakery"]);
-    expect(town.tiles.some((t) => t.model === "pavement-fountain")).toBe(true);
     expect(
-      town.tiles.filter((t) => t.model.startsWith("grass-trees")).length,
-    ).toBeGreaterThan(8);
+      new Set(town.houses.map((h) => h.model)).size,
+    ).toBeGreaterThanOrEqual(5);
+    for (const h of town.houses)
+      expect(townTheme.houses.models[h.model], h.model).toBeDefined();
+    expect(town.services.map((s) => s.id)).toEqual(["bakery"]);
+    expect(town.services[0]!.w).toBe(2);
+    expect(town.tiles.some((t) => t.model === "pavement-fountain")).toBe(true);
     // The data center stands at the edge of town.
     const dc = town.dataCenter;
     expect(dc.i + dc.w).toBe(town.width);
@@ -45,6 +48,7 @@ describe("the bakery district", () => {
   it("faces every building onto a street", () => {
     for (const b of [...town.houses, ...town.services]) {
       expect(isRoad(b.i, b.j + 1), b.id).toBe(true);
+      if ("w" in b) expect(isRoad(b.i + b.w - 1, b.j + 1), b.id).toBe(true);
       // The door is just in front, towards the street.
       expect(b.door.z).toBeGreaterThan(tileCentre(b.i, b.j).z);
     }
