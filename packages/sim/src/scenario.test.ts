@@ -483,6 +483,9 @@ describe("database-cascade-cache: the same setup with a cache in front of the da
     // R_cache = 0.7 ms + the misses' share of the database's response.
     expect(cache.responseMs).toBeCloseTo(0.7 + missShare * db.responseMs, 1);
     expect(cache.responseMs).toBeLessThan(10);
+    // Cache-aside: the apps wait on the database, the cache only looks up.
+    expect(cache.downstreamMs).toBe(0);
+    expect(cache.utilization).toBeLessThan(0.001);
     for (const id of apps) {
       expect(node(after, 170, id).downstreamMs).toBeCloseTo(
         cache.responseMs,

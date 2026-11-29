@@ -3,11 +3,11 @@
   "name": "Cache (Redis)",
   "serviceTimeMs": {
     "value": 0.7,
-    "source": "redis.io, Redis benchmark docs: redis-benchmark with \"50 parallel clients\" (no pipelining, 3-byte payload) on \"a Linux box\" reports \"72144.87 requests per second\" for SET. Each client keeps one request in flight, so by Little's law one request takes 50 / 72,145 req/s ≈ 0.69 ms from the client's side, network round trip included (\"all commands involve network round trips\"). Rounded to 0.7 ms; the same page shows 0.143 ms p50 at 180k req/s on another box, so this is the conservative end. https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/"
+    "source": "redis.io, Redis benchmark docs: redis-benchmark with \"50 parallel clients\" (no pipelining, 3-byte payload) on \"a Linux box\" reports \"72144.87 requests per second\" for SET. Each client keeps one request in flight, so by Little's law one request takes 50 / 72,145 req/s \u2248 0.69 ms from the client's side, network round trip included (\"all commands involve network round trips\"). Rounded to 0.7 ms; the same page shows 0.143 ms p50 at 180k req/s on another box, so this is the conservative end. https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/"
   },
   "concurrencyPerInstance": {
     "value": 50,
-    "source": "The benchmark's 50 parallel clients keep one Redis busy at its full rate (redis.io, Redis benchmark docs, as for serviceTimeMs). With S = 0.7 ms that derives 50 × 1000 / 0.7 ≈ 71,000 req/s, the benchmark's 72,145. Redis executes commands on one thread (\"mostly, a single-threaded server from the POV of commands execution\"); the 50 here are requests in flight across the network, not threads, so queueing starts later than for a true single server, which matters only near saturation. https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/"
+    "source": "The benchmark's 50 parallel clients keep one Redis busy at its full rate (redis.io, Redis benchmark docs, as for serviceTimeMs). With S = 0.7 ms that derives 50 \u00d7 1000 / 0.7 \u2248 71,000 req/s, the benchmark's 72,145. Redis executes commands on one thread (\"mostly, a single-threaded server from the POV of commands execution\"); the 50 here are requests in flight across the network, not threads, so queueing starts later than for a true single server, which matters only near saturation. https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/"
   },
   "costPerInstanceHour": {
     "value": 0.016,
@@ -30,5 +30,9 @@
   "failOpen": {
     "value": true,
     "source": "Cache-aside clients treat a cache that does not answer as a miss and fall back to the database. Rails' Redis cache store: \"Fault tolerant. If the Redis server is unavailable, no exceptions are raised. Cache fetches are all misses and writes are dropped.\" (Rails API, ActiveSupport::Cache::RedisCacheStore). https://api.rubyonrails.org/classes/ActiveSupport/Cache/RedisCacheStore.html"
+  },
+  "aside": {
+    "value": true,
+    "source": "Cache-aside (lazy loading): the application, not the cache, reads the database on a miss and writes it on an update. AWS ElastiCache docs, Caching strategies, Lazy loading: \"Whenever your application requests data, it first makes the request to the ElastiCache cache. If the data exists in the cache and is current, ElastiCache returns the data to your application. If the data doesn't exist in the cache or has expired, your application requests the data from your data store.\" (https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Strategies.html). Rails' cache store works this way: Rails.cache.fetch runs the block (the database query) in the app on a miss and then writes the result (Rails guides, Caching with Rails, Low-Level Caching, https://guides.rubyonrails.org/caching_with_rails.html#low-level-caching)."
   }
 }

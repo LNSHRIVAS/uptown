@@ -74,6 +74,11 @@ export interface ComponentDefaults {
    * client falls back to the database). Absent means false.
    */
   readonly failOpen?: Sourced<boolean>;
+  /**
+   * Cache-aside: the caller makes the calls behind the component (on a miss,
+   * a write), so they hold none of its slots. Absent means false.
+   */
+  readonly aside?: Sourced<boolean>;
 }
 
 /** Defaults for every component kind, keyed by component id. */

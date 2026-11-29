@@ -163,7 +163,7 @@ describe("cache component defaults", () => {
     expect(capacity(cache)).toBeGreaterThan(1_000 * capacity(server));
   });
 
-  it("has a default hit rate inside its sourced range, and fails open", () => {
+  it("has a default hit rate inside its sourced range, fails open and is cache-aside", () => {
     const { hitRate } = componentDefaults.cache;
     expect(hitRate).toBeDefined();
     expect(hitRate!.min).toBeGreaterThan(0.5);
@@ -172,9 +172,11 @@ describe("cache component defaults", () => {
     expect(hitRate!.value).toBeLessThanOrEqual(hitRate!.max);
     expect(cache.hitRate).toBe(hitRate!.value);
     expect(cache.failOpen).toBe(true);
+    expect(cache.aside).toBe(true);
     // Other components answer nothing themselves and fail closed.
     expect(server.hitRate).toBe(0);
     expect(server.failOpen).toBe(false);
+    expect(server.aside).toBe(false);
   });
 
   it("gives up on a slow cache long before an app server's own timeout", () => {

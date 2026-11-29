@@ -18,5 +18,6 @@ export function componentSpecFromContent(
     healthChecks: defaults.healthChecks?.value ?? false,
     hitRate: defaults.hitRate?.value ?? 0,
     failOpen: defaults.failOpen?.value ?? false,
+    aside: defaults.aside?.value ?? false,
   });
 }
