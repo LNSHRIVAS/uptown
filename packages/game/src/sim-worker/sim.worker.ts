@@ -26,6 +26,12 @@ const api: SimWorkerApi = {
   keepRunning: () => controller.keepRunning(),
   act: (action) => controller.act(action),
   getActionLog: () => controller.getActionLog(),
+  getCatalog: (service, level) => controller.getCatalog(service, level),
+  newDesign: (service) => controller.newDesign(service),
+  scenarioDesign: (id) => controller.scenarioDesign(id),
+  loadDesign: (design) => controller.loadDesign(design),
+  exportDesign: (design) => controller.exportDesign(design),
+  importDesign: (json) => controller.importDesign(json),
   subscribe: (onFrame) => controller.subscribe(onFrame),
 };
 

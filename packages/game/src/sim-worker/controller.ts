@@ -25,13 +25,25 @@ import {
   type LoadOptions,
   type LoggedAction,
   type PlayerAction,
+  type Design,
+  type DesignReport,
   type ScenarioInfo,
   type SimWorkerApi,
   type Speed,
   type WorkerFrame,
 } from "../worker-api";
 import { applyAction, dataCenterMap, nodeState } from "./actions";
+import {
+  catalog,
+  designReport,
+  designToScenario,
+  newDesign,
+  scenarioToDesign,
+} from "./design";
 import { addSnapshot, emptyHistory, type History } from "./history";
+
+/** The scenario id a running design takes in frames. */
+export const DESIGN_ID = "design";
 
 /** Wall ms between wakes while playing: about one 60 fps frame. */
 export const WAKE_INTERVAL_MS = 1000 / 60;
@@ -85,6 +97,10 @@ export function createController(deps: ControllerDeps): Controller {
   let scriptedEvents = true;
   let history: History = emptyHistory;
   let onFrame: ((frame: WorkerFrame) => void) | null = null;
+  // The design running now, if any (restart runs it again), and how many
+  // designs were loaded before it.
+  let design: { scenario: Scenario; info: ScenarioInfo } | null = null;
+  let revision = 0;
 
   let cancelWake: (() => void) | null = null;
   let lastWake = 0;
@@ -208,8 +224,17 @@ export function createController(deps: ControllerDeps): Controller {
   function reset(id: string, events: boolean): void {
     const scenario = parsed.get(id);
     if (scenario === undefined) throw new Error(`Unknown scenario "${id}"`);
+    start(
+      scenario,
+      infos.find((i) => i.id === id)!,
+      events,
+    );
+  }
+
+  function start(scenario: Scenario, next: ScenarioInfo, events: boolean) {
     stopLoop();
-    info = infos.find((i) => i.id === id)!;
+    info = next;
+    design = null;
     scriptedEvents = events;
     // Without its events the player makes the fixes (or the outages).
     run = startScenario(events ? scenario : { ...scenario, events: [] });
@@ -254,9 +279,47 @@ export function createController(deps: ControllerDeps): Controller {
       emit();
     },
     restart() {
-      reset(info?.id ?? "", scriptedEvents);
+      if (design !== null) {
+        const d = design;
+        start(d.scenario, d.info, false);
+        design = d;
+      } else {
+        reset(info?.id ?? "", scriptedEvents);
+      }
       emit();
     },
+    getCatalog: (service, level) => catalog(service, level),
+    newDesign: (service) => newDesign(service),
+    scenarioDesign(id) {
+      const json = deps.scenarios[id];
+      if (json === undefined) throw new Error(`Unknown scenario "${id}"`);
+      return scenarioToDesign(json);
+    },
+    loadDesign(next: Design): DesignReport {
+      const { report, scenario } = designReport(next);
+      revision++;
+      const d = {
+        scenario,
+        info: {
+          id: DESIGN_ID,
+          name: next.name,
+          description: scenario.description,
+          durationSeconds: scenario.durationSeconds,
+          nodeCount: scenario.topology.nodes.length,
+          eventCount: 0,
+          map: dataCenterMap(scenario),
+          revision,
+        },
+      };
+      // Each edit runs the design afresh, playing at the current speed.
+      start(d.scenario, d.info, false);
+      design = d;
+      startLoop();
+      emit();
+      return report;
+    },
+    exportDesign: (next) => designToScenario(next),
+    importDesign: (json) => scenarioToDesign(json),
     keepRunning() {
       current();
       keepRunning = true;
