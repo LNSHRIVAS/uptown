@@ -22,6 +22,7 @@ const api: SimWorkerApi = {
   pause: () => controller.pause(),
   setSpeed: (speed) => controller.setSpeed(speed),
   step: () => controller.step(),
+  advance: (ticks) => controller.advance(ticks),
   restart: () => controller.restart(),
   keepRunning: () => controller.keepRunning(),
   act: (action) => controller.act(action),

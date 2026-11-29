@@ -507,6 +507,8 @@ export interface SimWorkerApi {
   setSpeed(speed: Speed): void;
   /** Runs exactly one tick, paused. */
   step(): void;
+  /** Runs `ticks` ticks at once, paused, then posts one frame (stops at the end or a verdict). */
+  advance(ticks: number): void;
   /** The current scenario again from tick 0, paused, with an empty log (same options). */
   restart(): void;
   /** Past the end: keeps playing with the clients at their last rate. */

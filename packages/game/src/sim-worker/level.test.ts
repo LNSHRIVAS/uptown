@@ -254,6 +254,19 @@ describe("a day at the bakery", () => {
     expect(r.lesson.id).toBe("right-sizing");
   });
 
+  it("advance runs many ticks at once and stops at the verdict", () => {
+    const { c, empty } = level();
+    c.startBuilding();
+    c.loadDesign(shop(empty, 3));
+    c.openShop();
+    c.advance(300);
+    expect(c.frame().level!.clock.label).toBe("08:00");
+    expect(c.frame().playing).toBe(false);
+    c.advance(10_000);
+    expect(c.frame().level!.phase).toBe("won");
+    expect(c.frame().level!.clock.label).toBe("14:00");
+  });
+
   it("retry starts the same design from opening time with a fresh day", () => {
     const { c, empty } = level();
     c.startBuilding();

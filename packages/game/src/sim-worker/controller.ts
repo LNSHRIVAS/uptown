@@ -441,6 +441,12 @@ export function createController(deps: ControllerDeps): Controller {
       if (!finished()) tickOnce();
       emit();
     },
+    advance(ticks: number) {
+      current();
+      stopLoop();
+      for (let i = 0; i < ticks && !finished(); i++) tickOnce();
+      emit();
+    },
     restart() {
       if (
         level !== null &&
