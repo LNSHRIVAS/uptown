@@ -176,11 +176,28 @@ export function setNodeDropStale(
   );
 }
 
+/**
+ * Sets a node's hit rate, 0–1, from the next tick on (NodeInstance.hitRate,
+ * in place of its component's default): the player's cache hit rate
+ * slider, standing in for a bigger cache or a longer TTL until the hit
+ * rate follows from the working set. Returns a new Sim; the old one is
+ * unchanged. The queue state carries over, so a database backlog built up
+ * on a low hit rate drains at the new miss rate.
+ */
+export function setNodeHitRate(sim: Sim, nodeId: string, hitRate: number): Sim {
+  if (!(Number.isFinite(hitRate) && hitRate >= 0 && hitRate <= 1)) {
+    throw new TopologyError(
+      `Node "${nodeId}" must have a hitRate between 0 and 1, got ${hitRate}`,
+    );
+  }
+  return patchNode(sim, nodeId, { hitRate }, "set the hit rate of", "");
+}
+
 function patchNode(
   sim: Sim,
   nodeId: string,
   patch:
-    | Partial<Pick<NodeInstance, "down" | "indexed" | "instances">>
+    | Partial<Pick<NodeInstance, "down" | "indexed" | "instances" | "hitRate">>
     | ((node: NodeInstance) => Pick<NodeInstance, "spec">),
   verb: string,
   suffix: string,

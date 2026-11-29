@@ -74,8 +74,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   (read-through).
 - **Player actions** on a running sim, each from the next tick, carrying
   the queue state over: `setNodeDown`, `setNodeIndexed`,
-  `setNodeInstances(sim, id, n)` (a whole number ≥ 0; 0 is down) and
-  `setNodeDropStale(sim, id, on)` (copies that node's spec).
+  `setNodeInstances(sim, id, n)` (a whole number ≥ 0; 0 is down),
+  `setNodeDropStale(sim, id, on)` (copies that node's spec) and
+  `setNodeHitRate(sim, id, h)` (0–1, the node's `hitRate`).
   `startScenario` / `advanceScenario` step a scenario one tick at a time
   with its events (`runScenario` uses them); past `durationSeconds` the
   clients hold their rate at the end.

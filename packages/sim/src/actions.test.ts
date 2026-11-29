@@ -1,5 +1,6 @@
-// Player actions on a running sim: resizing a node (setNodeInstances) and
-// turning rack-timeout on or off (setNodeDropStale). Like setNodeDown and
+// Player actions on a running sim: resizing a node (setNodeInstances),
+// turning rack-timeout on or off (setNodeDropStale) and setting a cache's
+// hit rate (setNodeHitRate). Like setNodeDown and
 // setNodeIndexed they take effect from the next tick and carry the queue
 // state over, so a fix shows as a backlog that drains, not a jump.
 
@@ -9,6 +10,7 @@ import {
   isDown,
   run,
   setNodeDropStale,
+  setNodeHitRate,
   setNodeInstances,
 } from "./engine";
 import { TopologyError } from "./topology";
@@ -143,5 +145,74 @@ describe("setNodeDropStale", () => {
     expect(byId("app2").spec.dropStaleRequests).toBeUndefined();
     expect(app.dropStaleRequests).toBeUndefined();
     expect(() => setNodeDropStale(sim, "nope", true)).toThrow(TopologyError);
+  });
+});
+
+describe("setNodeHitRate", () => {
+  // Test fixture, not a default: a cache-aside Redis-like node.
+  const cache: ComponentSpec = {
+    id: "cache",
+    name: "Cache",
+    concurrencyPerInstance: 50,
+    serviceTimeMs: 1,
+    costPerInstanceHour: 0.02,
+    queueCapacity: 1_000,
+    timeoutMs: 1_000,
+    hitRate: 0.2,
+    aside: true,
+    failOpen: true,
+  };
+  const cached: Topology = {
+    nodes: [
+      { id: "app", spec: { ...app, concurrencyPerInstance: 40 }, instances: 1 },
+      { id: "cache", spec: cache, instances: 1 },
+      { id: "db", spec: db, instances: 1 },
+    ],
+    edges: [
+      { from: "app", to: "cache" },
+      { from: "cache", to: "db" },
+    ],
+  };
+
+  it("raised mid-overload, unloads the database and its backlog drains", () => {
+    // 60 reads/s, 80% missing: 48 req/s at a database that does 40.
+    const missing = run(createSim(cached, { seed: 1 }), 300, load("app", 60));
+    const before = missing.snapshots.at(-1)!;
+    // It saturates, and the app's threads, held on it, turn requests away.
+    expect(metrics(before, "db").utilization).toBeGreaterThan(0.95);
+    expect(metrics(before, "db").queueDepth).toBeGreaterThan(20);
+    expect(before.totals.errorRate).toBeGreaterThan(1);
+
+    const raised = setNodeHitRate(missing.sim, "cache", 0.9);
+    const after = run(raised, 600, load("app", 60)).snapshots;
+    // The backlog carries over and drains; it does not vanish at once.
+    expect(metrics(after[0]!, "db").queueDepth).toBeGreaterThan(10);
+    const settled = after.at(-1)!;
+    // 10% of 60 reach the database: 6 of its 40 req/s.
+    expect(metrics(settled, "db").arrivalRate).toBeCloseTo(6, 1);
+    expect(metrics(settled, "db").utilization).toBeCloseTo(0.15, 2);
+    expect(metrics(settled, "cache").completedRate).toBeCloseTo(54, 1);
+    expect(settled.totals.errorRate).toBeLessThan(0.01);
+    expect(settled.totals.throughput).toBeCloseTo(60, 1);
+  });
+
+  it("changes only that node and leaves the old sim untouched", () => {
+    const sim = createSim(cached, { seed: 1 });
+    const next = setNodeHitRate(sim, "cache", 0.95);
+    const byId = (s: typeof sim, id: string) =>
+      s.topology.nodes.find((n) => n.id === id)!;
+    expect(byId(next, "cache").hitRate).toBe(0.95);
+    expect(byId(sim, "cache").hitRate).toBeUndefined();
+    expect(cache.hitRate).toBe(0.2);
+  });
+
+  it("rejects hit rates outside 0–1, and unknown nodes", () => {
+    const sim = createSim(cached, { seed: 1 });
+    expect(() => setNodeHitRate(sim, "cache", 1.1)).toThrow(TopologyError);
+    expect(() => setNodeHitRate(sim, "cache", -0.1)).toThrow(TopologyError);
+    expect(() => setNodeHitRate(sim, "cache", Number.NaN)).toThrow(
+      TopologyError,
+    );
+    expect(() => setNodeHitRate(sim, "nope", 0.5)).toThrow(TopologyError);
   });
 });

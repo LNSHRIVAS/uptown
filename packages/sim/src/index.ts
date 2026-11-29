@@ -26,6 +26,7 @@ export {
   run,
   setNodeDown,
   setNodeDropStale,
+  setNodeHitRate,
   setNodeIndexed,
   setNodeInstances,
   step,
