@@ -1,8 +1,10 @@
 /* global process */
 // Builds the town's model file from the committed source packs:
-// assets/kenney-city-builder/*.glb -> public/models/town.glb, one file with
-// a scene per model (named after its source file) that share one texture,
-// deduplicated, pruned and meshopt-compressed (three's GLTFLoader decodes
+// assets/kenney-*/*.glb (the models the town uses, from three Kenney kits,
+// see assets/README.md) -> public/models/town.glb, one file with a scene
+// per model (named after its source file; names are unique across the
+// kits), each kit's models sharing its colormap, deduplicated, pruned and
+// meshopt-compressed (three's GLTFLoader decodes
 // it with the MeshoptDecoder that ships in three/examples).
 // Run with `pnpm --filter @uptown/game assets`.
 import { execFileSync } from "node:child_process";
@@ -11,16 +13,25 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const src = join(root, "assets", "kenney-city-builder");
+const kits = [
+  "kenney-city-builder",
+  "kenney-city-kit-suburban",
+  "kenney-nature-kit",
+].map((k) => join(root, "assets", k));
 const out = join(root, "public", "models", "town.glb");
 const cli = join(root, "node_modules", ".bin", "gltf-transform");
 // The budget for this slice's models (bytes); fail loudly past it.
-const budget = 1_000_000;
+const budget = 3_000_000;
 
-const inputs = readdirSync(src)
-  .filter((f) => f.endsWith(".glb"))
-  .sort()
-  .map((f) => join(src, f));
+const inputs = kits.flatMap((src) =>
+  readdirSync(src)
+    .filter((f) => f.endsWith(".glb"))
+    .sort()
+    .map((f) => join(src, f)),
+);
+const names = inputs.map((f) => f.split("/").at(-1));
+const twice = names.filter((n, k) => names.indexOf(n) !== k);
+if (twice.length > 0) throw new Error(`Model names used twice: ${twice}`);
 const tmp = mkdtempSync(join(tmpdir(), "uptown-assets-"));
 const run = (...args) => execFileSync(cli, args, { stdio: "inherit" });
 try {
