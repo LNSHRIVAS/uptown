@@ -54,9 +54,10 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - **Outcome routing**: before the type split, a node can split its served
   traffic by outcome. A node with a hit rate h (`NodeInstance.hitRate`,
   else its component's `hitRate`, default 0) answers that share of the
-  reads it serves itself: they complete there (`completedRate`). The misses
-  (1 − h) of reads and every write and static request are routed on as
-  above. Hits call nothing, so the call shares and D count only the rest:
+  requests it serves of its cached types itself (`ComponentSpec.cachedTypes`,
+  default reads; the CDN's are static requests): they complete there
+  (`completedRate`). The misses (1 − h) and every other type are routed on
+  as above. Hits call nothing, so the call shares and D count only the rest:
   a cache's D is (miss share) × R of what is behind it, and its callers see
   R_cache ≈ S_cache + that. The hit rate is a plain input for now (a
   sourced default and range in the cache's content); later it will follow
@@ -189,23 +190,85 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     abandoned work its servers did as `wastedRate`. Conservation counts
     live requests only: offered = throughput + errors + change in live ΣN
   - async edges do not hold the thread, add nothing to D and their failures
-    are not the caller's. Their traffic is otherwise accounted as today;
-    fire-and-forget completion comes with the queue component
+    are not the caller's (see "Async edges and jobs")
   - simplifications: D is the downstream's *mean* response, taken as
     fixed (no spread), so a caller whose D crosses its timeout flips from
     passing to failing sharply (see Known issues for what this does with
     the one-tick lag); dropped calls fail fast, whereas a full Linux listen
     backlog silently drops SYNs and the client retries for seconds
+- **Async edges and jobs**: a live request routed along an async edge is
+  *answered* at the caller: it counts as throughput there (`completedRate`,
+  `enqueuedRate`) and its end-to-end latency ends with the caller's own
+  part, so an async downstream never adds to the caller's latency. Its
+  work goes on downstream as a *job*, a third class in the flow beside
+  live and abandoned (`Sim.jobs`, by type). Jobs take capacity and queue
+  space like any request and move on along every edge; they count in a
+  node's servedRate, errorRate and completedRate (with the job parts in
+  `jobErrorRate`, `jobCompletedRate`), but never in the system's
+  throughput or errorRate. `SystemTotals.jobs` has their own books
+  {enqueuedRate, completedRate, errorRate, inSystem, oldestMessageAgeMs},
+  conserved apart: enqueued = completed + job errors + change in jobs
+  held. Jobs carry no end-to-end latency (no user waits on them); a
+  broker's oldest-message age says how far behind they are.
+  Simplification: a failed job is not retried (SQS would make it visible
+  again after the visibility timeout, and a dead-letter queue after
+  maxReceiveCount).
+- **Message queue** (`components/queue.json`, Amazon SQS standard queue;
+  `broker.ts`): a node whose spec has `broker` accepts what reaches it at
+  once (S = SendMessage, ~65 ms, which a sync caller waits for and an
+  async one does not; its capacity is a stand-in for "unlimited") and
+  holds it as a backlog, its jobs. A live request that reaches it (a sync
+  edge) is answered there; abandoned ones are enqueued as jobs too, since
+  the message was sent. Its consumers *pull*: each tick the broker
+  delivers to each consumer (the node behind each edge, in proportion to
+  their pulls) the rate that brings what the consumer holds to servers ×
+  `deliveryBatch` (SQS receives up to 10 per call), from the consumer's
+  state at the start of the tick (`pullRate`: with the consumer's
+  backward-Euler step that lands it exactly on the target). So a consumer
+  runs near full utilization (≈ 97% for 3 threads holding 10 each; the
+  flow model's M/M/c stands in for the received-but-not-started messages)
+  while the backlog waits at the broker, and a slow consumer grows the
+  backlog instead of slowing or failing the producers. A consumer's
+  waiting room is servers × deliveryBatch (it can hold no more), so its
+  queue wait is nearly FIFO and never fluctuates past that. The broker's
+  backlog is FIFO: `Sim.messageArrivals` keeps when its messages arrived
+  (one bucket per simulated second, spread evenly), so the age of the
+  oldest message (`oldestMessageAgeMs`, SQS's ApproximateAgeOfOldestMessage)
+  is exact to the flow, and messages older than the retention period
+  (timeoutMs, 4 days) expire from the head as job errors. A down consumer
+  pulls nothing (the messages wait); a down broker refuses new messages
+  but keeps its backlog (SQS is durable) and delivers nothing. Its
+  consumers' failures are not its callers' (decoupled). Simplifications:
+  one FIFO over all types, delivered in the backlog's mix; the pull does
+  not count traffic reaching a consumer from elsewhere in the same tick;
+  consumers should sit directly behind the broker (a load balancer in
+  between would take everything and push it on).
+- **CDN** (`components/cdn.json`, Amazon CloudFront in front of the static
+  assets): a sync caller (a reverse proxy) with a hit rate for static
+  requests (`cachedTypes`: static), 95% by default (58%–99%), that answers
+  a hit in ~1 ms at the edge and forwards misses and every other type to
+  its origin, holding the connection for them. Its D is (miss share) ×
+  R_origin. Like the load balancer, its capacity is a stand-in for
+  "unlimited". Static requests that reach an app server cost it capacity:
+  the server ships a file in ~6.3 ms (`serviceTimeByType`, Rails'
+  ActionDispatch::Static), against 200 ms for a page.
+- **Usage cost**: a component may bill per request
+  (`costPerMillionRequests`, the CDN's request fee, the queue's three API
+  calls per message) on top of its instance hours: cost/h = instances ×
+  costPerInstanceHour + λ × 3600 × price / 10^6, on the requests it
+  accepts. Data transfer (per GB) is not modeled.
 - **Queue state**: each node's N (by request type: requests waiting or in
   its own work, not those in a sync call) is carried in `Sim.queues` between
   ticks as plain immutable data, so overload builds up over time and drains
   afterwards.
 - **Snapshot** per tick: per-node {down, arrivalRate, servedRate,
-  completedRate, errorRate,
-  downstreamErrorRate, wastedRate, utilization, queueDepth, p50, p99, cost,
+  completedRate, errorRate, jobErrorRate, jobCompletedRate, enqueuedRate,
+  downstreamErrorRate, wastedRate, utilization, queueDepth (a broker's
+  backlog), oldestMessageAgeMs, p50, p99, cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R), inCall
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
-  throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
+  throughput, errorRate, errorFraction, p50, p99, cost per hour and month,
+  jobs}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
   spends in sync calls; the path counts each node's own part (p − D) so
@@ -239,7 +302,9 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   rate. This is the player's "add an index" later.
 - **Service time by request type**: a node's S is the mean over the
   requests at it this tick, by type: S_mix = Σ_t n_t × S_t / Σ_t n_t,
-  with S_t from its queries (`serviceTimeFor`) and n_t its carried N plus
+  with S_t from its queries (`serviceTimeFor`), else the component's time
+  for that type (`serviceTimeByType`, e.g. an app server's static file),
+  else serviceTimeMs, and n_t its carried N plus
   this tick's arrivals, live and abandoned alike (`mixServiceTimeMs`).
   S_mix is used wherever S is: capacity c × 1000 / (S_mix + D), ρ,
   Sakasegawa, the N ↔ ρe mapping and the latency percentiles. Because n
@@ -299,7 +364,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   (`{"read": {"counts": {"pk-lookup": 0.6, "unindexed-scan": 0.8},
   "reason": "..."}}`) and `indexed`. Edges take `filter`, `mode` and
   `weight`; `events` mark nodes down or up, or add or drop their indexes,
-  at a time.
+  at a time. The CLI adds job columns (jobs/s, backlog, age s) when a
+  scenario has an async edge or a broker.
 
 ## Known issues
 

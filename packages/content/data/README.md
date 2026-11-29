@@ -12,7 +12,13 @@ Every numeric default is stored as `{ "value": <number>, "source": "<URL or shor
   the profile it becomes with an index (`indexedAs`).
 - `components/<id>.json`: one component kind's defaults (`ComponentDefaults` in
   `src/index.ts`): `server` (app server), `load-balancer`, `cache`
-  (Redis) and `database` (PostgreSQL primary behind PgBouncer). A
+  (Redis), `database` (PostgreSQL primary behind PgBouncer), `cdn`
+  (CloudFront) and `queue` (SQS). A component may bill per request
+  (`costPerMillionRequests`), give some request types their own service
+  time (`serviceTimeByType`, the server's static files), say which types
+  its hit rate applies to (`cachedTypes`, the CDN's static requests), or
+  be a message broker (`broker`, with `deliveryBatch`; its `timeoutMs` is
+  the message retention period). A
   data store says what each request type costs as `queries`, queries per
   request by query profile (`{ "read": { "pk-lookup": 1 } }`), and may
   limit admission with `poolSize` (PgBouncer's pool). A
