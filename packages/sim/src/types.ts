@@ -428,10 +428,15 @@ export interface NodeMetrics {
    * queueCapacity. For a broker, its backlog: messages not yet delivered.
    */
   readonly queueDepth: number;
-  /** Median response time, ms, including the time spent in sync calls (S_eff). */
-  readonly p50Ms: number;
-  /** 99th percentile response time, ms, including the time spent in sync calls (S_eff). */
-  readonly p99Ms: number;
+  /**
+   * Median response time of the requests this node served in time, ms,
+   * including the time spent in sync calls (S_eff). null (no data) when it
+   * served next to none this tick (below minMeasuredRate, @uptown/content):
+   * down, idle, or every request timing out.
+   */
+  readonly p50Ms: number | null;
+  /** 99th percentile response time, ms, as p50Ms; null when there is no data. */
+  readonly p99Ms: number | null;
   /** Running cost of this node, per hour: its instances, plus its requests at costPerMillionRequests. */
   readonly costPerHour: number;
   /**
@@ -484,10 +489,18 @@ export interface SystemTotals {
   readonly errorRate: number;
   /** errorRate / (throughput + errorRate): the share of finished requests that failed, 0–1. 0 when nothing finished. */
   readonly errorFraction: number;
-  /** End-to-end median response time of successful requests, ms (see above). 0 when nothing completed. */
-  readonly p50Ms: number;
-  /** End-to-end 99th percentile response time of successful requests, ms (see above). 0 when nothing completed. */
-  readonly p99Ms: number;
+  /**
+   * End-to-end median response time of successful requests, ms (see
+   * above). null (no data) when next to nothing succeeded this tick
+   * (throughput below minMeasuredRate, @uptown/content).
+   */
+  readonly p50Ms: number | null;
+  /**
+   * End-to-end 99th percentile response time of successful requests, ms
+   * (see above): the worst path that completes at least minMeasuredRate.
+   * null when there is no data.
+   */
+  readonly p99Ms: number | null;
   /** Total running cost, per hour. */
   readonly costPerHour: number;
   /** Total running cost, per month (costPerHour × hours per month from @uptown/content). */

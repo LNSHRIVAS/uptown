@@ -215,7 +215,7 @@ describe("a cache in the engine", () => {
     // Its wait runs up to the 1 s timeout, where requests start failing.
     expect(metrics(over, "cache").p99Ms).toBeGreaterThan(tiny.timeoutMs);
     expect(metrics(over, "cache").p99Ms).toBeGreaterThan(
-      5 * metrics(ok, "cache").p99Ms,
+      5 * metrics(ok, "cache").p99Ms!,
     );
     expect(metrics(over, "cache").errorRate).toBeGreaterThan(40);
     // It can only pass on misses of what it serves: the database is spared.

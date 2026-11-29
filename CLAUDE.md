@@ -122,7 +122,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   into a random part (Sakasegawa Wq at min(ρ, ρe), exponential) and a FIFO
   backlog part (the rest, nearly deterministic, e.g. while draining), so
   pX = S + fifo + random × ln(1 / (1 − q)). In the steady state that is
-  p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle node reports p99 = S;
+  p50 = S + Wq·ln2, p99 = S + Wq·ln100; an idle queue gives p99 = S;
   draining gives p50 ≈ p99 ≈ S + backlog/capacity plus the small tail.
   Successful requests never wait past the timeout, so the wait is capped at
   it. The random part is also capped by the queue's headroom,
@@ -130,6 +130,17 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   much, so a saturated node's wait is FIFO, ≈ Lq / capacity. Once that
   passes the timeout, goodput collapses to ~0 while the servers stay busy.
   Document any change to this.
+- **Latency when nothing succeeds**: a percentile describes requests that
+  succeeded. A node that served (in time) less than `minMeasuredRate`
+  (0.01 req/s, content/data/sim.json) this tick reports p50/p99 as null,
+  "no data": down, idle, or with every request timing out. So does the
+  system when its throughput is below it, and the CLI shows "—". The flow
+  never reaches exactly 0 (a collapsed queue still lets
+  e^(−(T − fifo)/Wq) through in time, a draining queue leaks for
+  minutes), so the threshold stands for "no request anyone would see".
+  The system p99 is the worst path completing at least that rate, so such
+  a trickle does not set the tail either. Internally the engine keeps the
+  queue model's numbers for path sums; only the snapshot says null.
 - **Synchronous calls**: an edge has a mode, "sync" (default) or "async".
   A sync call holds the caller's thread until the downstream answers, so
   a slow downstream ties up upstream capacity and failures cascade:
@@ -300,10 +311,11 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 - **Snapshot** per tick: per-node {down, arrivalRate, servedRate,
   completedRate, errorRate, jobErrorRate, jobCompletedRate, enqueuedRate,
   downstreamErrorRate, wastedRate, utilization, queueDepth (a broker's
-  backlog), oldestMessageAgeMs, p50, p99, cost,
+  backlog), oldestMessageAgeMs, p50, p99 (null: no data), cost,
   downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R), inCall
   (threads or connections held waiting on sync calls)}, plus system totals {offered,
-  throughput, errorRate, errorFraction, p50, p99, cost per hour and month,
+  throughput, errorRate, errorFraction, p50, p99 (null: no data), cost per
+  hour and month,
   jobs}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
@@ -312,7 +324,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   percentiles overstates the true end-to-end percentile (tails rarely line
   up), so it is conservative. Across several
   paths, p50 is traffic-weighted over the paths that complete requests and
-  p99 is the worst such path's.
+  p99 is the worst such path's (of those completing at least
+  minMeasuredRate).
 - **Query profiles** (`content/data/query-profiles.json`): what a request
   costs a data store is the queries it runs, not only its type. A profile
   (`pk-lookup`, `indexed-range`, `aggregate-report`, `unindexed-scan`,
@@ -405,12 +418,20 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
 
 ## Known issues
 
-- **Latency is a number even when nothing succeeds.** p50/p99 come from
-  the queue model whatever the successful rate, so a node or the system
-  with ~0 ok/s still reports a latency (uploads-sync at 60–90 s shows
-  p50 ≈ 1.8 s at 0 ok/s).
+- **A downstream cannot single out refused-bound calls.** Per-path
+  timeouts tell a target which of its arrivals are bound for its answered
+  paths, but not which it will refuse. When a node both refuses some calls
+  (its queue is full) and is slow on the rest, the calls its callers sent
+  in time are mostly the refused-bound ones, yet it refuses its arrivals
+  evenly, so a small share of slow-path requests completes as if in time.
+  In database-cascade-cache-export.json that is ~0.3 of ~34 noticeboard
+  req/s, and its ~2 s path sets the system p99 during the export, past the
+  app's 1 s timeout. Possible fix: carry a refused share in the hint and
+  let the target drop the live class first.
 
-(Fixed: timeouts saw only the mean downstream time; see per-path timeouts.)
+(Fixed in Milestone 2's wrap-up: timeouts saw only the mean downstream
+time, see per-path timeouts; latency was a number when nothing succeeded,
+see latency when nothing succeeds.)
 
 ## Hard rules
 

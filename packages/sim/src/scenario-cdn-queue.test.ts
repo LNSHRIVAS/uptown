@@ -150,7 +150,7 @@ describe("festival photo uploads, synchronous or through a queue", () => {
 
   it("through a queue, an upload answers as fast as before the burst", () => {
     expect(node(at(queued, 60), "app").p99Ms).toBeLessThan(
-      2 * node(at(queued, 20), "app").p99Ms,
+      2 * node(at(queued, 20), "app").p99Ms!,
     );
   });
 

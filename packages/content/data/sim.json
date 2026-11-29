@@ -10,5 +10,9 @@
   "maxResponsePaths": {
     "value": 16,
     "source": "Uptown design decision (CLAUDE.md, per-path timeouts): a node publishes at most this many distinct downstream paths to its callers; beyond it the two paths closest in time are merged (share-weighted, so the mean is kept). Town topologies have a handful of paths (hit, miss, write), so this only bounds the work for large graphs."
+  },
+  "minMeasuredRate": {
+    "value": 0.01,
+    "source": "Uptown design decision (CLAUDE.md, latency when nothing succeeds): a latency percentile describes requests that succeeded, so below 0.01 successful req/s (fewer than one request in 100 simulated seconds, against runs of a few minutes) a node or the system reports no latency (null). The flow model never reaches exactly 0: a collapsed queue still lets an exponentially small rate e^(-(T - fifo)/Wq) through in time, and a draining queue leaks its last requests for minutes; those rates stand for no request anyone would see."
   }
 }

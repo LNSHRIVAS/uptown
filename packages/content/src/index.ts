@@ -40,6 +40,8 @@ export interface SimDefaults {
   readonly hoursPerMonth: Sourced<number>;
   /** Most downstream paths a node publishes to its callers (per-path timeouts). */
   readonly maxResponsePaths: Sourced<number>;
+  /** Successful req/s below which a latency is reported as no data (null). */
+  readonly minMeasuredRate: Sourced<number>;
 }
 
 export const simDefaults: SimDefaults = simJson;

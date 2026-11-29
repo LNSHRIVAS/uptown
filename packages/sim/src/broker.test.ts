@@ -112,7 +112,7 @@ describe("async edges", () => {
     }
     expect(metrics(b, "app").p99Ms).toBe(metrics(a, "app").p99Ms);
     // The user's request ends at the caller: end-to-end latency is its own.
-    expect(b.totals.p50Ms).toBeCloseTo(metrics(b, "app").p50Ms, 9);
+    expect(b.totals.p50Ms!).toBeCloseTo(metrics(b, "app").p50Ms!, 9);
     expect(b.totals.p99Ms).toBe(a.totals.p99Ms);
     // The slow worker drowns, but that is the jobs' problem.
     expect(metrics(b, "worker").errorRate).toBeGreaterThan(0);

@@ -75,21 +75,21 @@ describe("system totals", () => {
     // A node's p50/p99 include the time it waits on sync calls (D); the
     // path counts that time once, at the downstream that spends it.
     const own = (id: string, p: "p50Ms" | "p99Ms") =>
-      nodeMetrics(s, id)[p] - nodeMetrics(s, id).downstreamMs;
+      nodeMetrics(s, id)[p]! - nodeMetrics(s, id).downstreamMs;
     const p50 = ids.reduce((sum, id) => sum + own(id, "p50Ms"), 0);
     const p99 = ids.reduce((sum, id) => sum + own(id, "p99Ms"), 0);
     expect(s.totals.p50Ms).toBeCloseTo(p50, 9);
     expect(s.totals.p99Ms).toBeCloseTo(p99, 9);
     // At 30% / 75% load the path costs at least the sum of service times.
     expect(s.totals.p50Ms).toBeGreaterThan(1 + 20 + 50);
-    expect(s.totals.p99Ms).toBeGreaterThan(s.totals.p50Ms);
+    expect(s.totals.p99Ms!).toBeGreaterThan(s.totals.p50Ms!);
   });
 
   it("end-to-end latency rises when a node on the path gets busier", () => {
     const light = settled(chain, [{ to: "lb", rates: { read: 10 } }]);
     const busy = settled(chain, [{ to: "lb", rates: { read: 36 } }], 2_000);
-    expect(busy.totals.p50Ms).toBeGreaterThan(light.totals.p50Ms);
-    expect(busy.totals.p99Ms).toBeGreaterThan(light.totals.p99Ms + 50);
+    expect(busy.totals.p50Ms!).toBeGreaterThan(light.totals.p50Ms!);
+    expect(busy.totals.p99Ms!).toBeGreaterThan(light.totals.p99Ms! + 50);
   });
 
   it("across paths, p50 is traffic-weighted and p99 is the worst path's", () => {
@@ -101,12 +101,12 @@ describe("system totals", () => {
     const s = settled(t, [{ to: "lb", rates: { read: 20, static: 60 } }]);
     const lbM = nodeMetrics(s, "lb");
     const dbM = nodeMetrics(s, "db");
-    const lbOwn50 = lbM.p50Ms - lbM.downstreamMs;
-    const lbOwn99 = lbM.p99Ms - lbM.downstreamMs;
+    const lbOwn50 = lbM.p50Ms! - lbM.downstreamMs;
+    const lbOwn99 = lbM.p99Ms! - lbM.downstreamMs;
     const fastPath = lbOwn50;
-    const slowPath = lbOwn50 + dbM.p50Ms;
+    const slowPath = lbOwn50 + dbM.p50Ms!;
     expect(s.totals.p50Ms).toBeCloseTo((60 * fastPath + 20 * slowPath) / 80, 6);
-    expect(s.totals.p99Ms).toBeCloseTo(lbOwn99 + dbM.p99Ms, 6);
+    expect(s.totals.p99Ms!).toBeCloseTo(lbOwn99 + dbM.p99Ms!, 6);
   });
 
   it("reports throughput, error rate and error fraction end to end", () => {
@@ -138,12 +138,12 @@ describe("system totals", () => {
     expect(totals.costPerMonth).toBeCloseTo(totals.costPerHour * 730);
   });
 
-  it("with no traffic, nothing completes: zero throughput, errors and latency", () => {
+  it("with no traffic, nothing completes: zero throughput and errors, no latency", () => {
     const { totals } = step(createSim(chain, { seed: 1 }), []).snapshot;
     expect(totals.throughput).toBe(0);
     expect(totals.errorRate).toBe(0);
     expect(totals.errorFraction).toBe(0);
-    expect(totals.p50Ms).toBe(0);
-    expect(totals.p99Ms).toBe(0);
+    expect(totals.p50Ms).toBeNull();
+    expect(totals.p99Ms).toBeNull();
   });
 });

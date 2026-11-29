@@ -322,8 +322,10 @@ describe("latency and cost", () => {
     expect(app.p99Ms).toBeCloseTo(web.serviceTimeMs, 1);
     expect(app.queueDepth).toBeCloseTo(0, 3);
 
+    // An idle node served nobody: no latency to report (the queue model
+    // alone would say S).
     const idle = metrics(step(start(t), []).snapshot, "app");
-    expect(idle.p99Ms).toBe(web.serviceTimeMs);
+    expect(idle.p99Ms).toBeNull();
   });
 
   it("totals the running cost of every instance", () => {
@@ -353,8 +355,8 @@ describe("queueing over time", () => {
     const two = metrics(settled(single(80, 2)), "app");
     expect(one.utilization).toBeCloseTo(0.8);
     expect(two.utilization).toBeCloseTo(0.4);
-    expect(two.p50Ms).toBeLessThan(one.p50Ms);
-    expect(two.p99Ms).toBeLessThan(one.p99Ms);
+    expect(two.p50Ms!).toBeLessThan(one.p50Ms!);
+    expect(two.p99Ms!).toBeLessThan(one.p99Ms!);
   });
 
   it("above 100% utilization, queue depth grows tick over tick", () => {
@@ -432,7 +434,7 @@ describe("queueing over time", () => {
     expect(first.servedRate).toBeGreaterThan(95);
     const last = metrics(snapshots.at(-1)!, "app");
     expect(last.servedRate).toBeCloseTo(50, 6);
-    expect(last.p50Ms).toBeLessThan(first.p50Ms);
+    expect(last.p50Ms!).toBeLessThan(first.p50Ms!);
   });
 
   it("identical seed and inputs produce identical snapshots, overload included", () => {

@@ -165,15 +165,15 @@ describe("steady state matches the sequential model", () => {
       ]).snapshots.at(-1)!;
       const g = golden[rate]!;
       close(s.totals.throughput, rate, "throughput");
-      close(s.totals.p50Ms, g.p50, "p50");
-      close(s.totals.p99Ms, g.p99, "p99");
+      close(s.totals.p50Ms!, g.p50, "p50");
+      close(s.totals.p99Ms!, g.p99, "p99");
       for (const [id, n] of Object.entries(g.nodes)) {
         const m = metrics(s, id);
         close(m.servedRate, rate, `${id}.servedRate`);
         close(m.utilization, n.u, `${id}.utilization`);
         close(m.queueDepth, n.q, `${id}.queueDepth`);
-        close(m.p50Ms, n.p50, `${id}.p50`);
-        close(m.p99Ms, n.p99, `${id}.p99`);
+        close(m.p50Ms!, n.p50, `${id}.p50`);
+        close(m.p99Ms!, n.p99, `${id}.p99`);
         close(m.downstreamMs, n.D, `${id}.downstreamMs`);
         close(m.responseMs, n.R, `${id}.responseMs`);
       }
@@ -210,7 +210,7 @@ describe("steady state matches the sequential model", () => {
     close(a.errorRate, 1.7398387894564746, "app.errorRate");
     close(a.utilization, 0.8571688510308103, "app.utilization");
     close(a.queueDepth, 3.64084150592047, "app.queueDepth");
-    close(a.p99Ms, 520, "app.p99");
+    close(a.p99Ms!, 520, "app.p99");
     close(a.responseMs, 308.77036218138096, "app.responseMs");
     close(d.wastedRate, 1.7398387894564749, "db.wastedRate");
     close(d.utilization, 0.85, "db.utilization");

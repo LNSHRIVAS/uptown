@@ -116,7 +116,7 @@ describe("service time by request type", () => {
     // An idle-ish node answers in about its mix's service time.
     expect(reads.p50Ms).toBeGreaterThanOrEqual(10);
     expect(writes.p50Ms).toBeGreaterThanOrEqual(40);
-    expect(reads.p50Ms).toBeLessThan(writes.p50Ms);
+    expect(reads.p50Ms!).toBeLessThan(writes.p50Ms!);
   });
 
   it("the same 400 req/s is fine read-heavy but saturates the database write-heavy", () => {
@@ -148,7 +148,7 @@ describe("service time by request type", () => {
     // the same total rate raises the reads' latency too.
     const p50 = (read: number, write: number) =>
       metrics(last(dbAlone(), [{ to: "db", rates: { read, write } }]), "db")
-        .p50Ms;
+        .p50Ms!;
     expect(p50(150, 50)).toBeGreaterThan(p50(200, 0));
     expect(p50(100, 100)).toBeGreaterThan(p50(150, 50));
   });

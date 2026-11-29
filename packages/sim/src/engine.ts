@@ -255,7 +255,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
   const responseMs: Record<string, number> = {};
   const responsePaths: Record<string, PathsByType> = {};
   const served = new Map<string, Served>();
-  const done: PathLatency = { weight: 0, p50Sum: 0, p99Max: 0 };
+  const done: PathLatency = emptyPath();
   let errorRate = 0;
   let costPerHour = 0;
   const jobTotals = {
@@ -353,7 +353,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
           done,
           result.answered[type],
           meanP50(paths[type]) + result.metrics.p50Ms,
-          paths[type].p99Max + result.metrics.p99Ms,
+          worstP99(paths[type]) + result.metrics.p99Ms,
         );
       }
       // Decoupled: a broker's consumers' failures are not its callers'.
@@ -491,7 +491,7 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
     const p50Ms = result.metrics.p50Ms - result.metrics.downstreamMs;
     const p99Ms = result.metrics.p99Ms - result.metrics.downstreamMs;
     const pathP50 = (t: RequestType) => meanP50(paths[t]) + p50Ms;
-    const pathP99 = (t: RequestType) => paths[t].p99Max + p99Ms;
+    const pathP99 = (t: RequestType) => worstP99(paths[t]) + p99Ms;
 
     // Live requests: along a sync edge they go on, and the caller waits;
     // along an async edge the request is answered here and its work goes on
@@ -557,8 +557,12 @@ export function step(sim: Sim, traffic: Traffic): StepResult {
       errorRate,
       errorFraction:
         done.weight + errorRate > 0 ? errorRate / (done.weight + errorRate) : 0,
-      p50Ms: meanP50(done),
-      p99Ms: done.p99Max,
+      p50Ms:
+        done.weight >= simDefaults.minMeasuredRate.value ? meanP50(done) : null,
+      p99Ms:
+        done.weight >= simDefaults.minMeasuredRate.value
+          ? worstP99(done)
+          : null,
       costPerHour,
       costPerMonth: costPerHour * simDefaults.hoursPerMonth.value,
       jobs: Object.freeze(jobTotals),
@@ -603,15 +607,24 @@ export function run(
   return { sim: current, snapshots };
 }
 
+/**
+ * A node's metrics as the engine works with them: its latency always a
+ * number (the queue model's), made null only when published (published).
+ */
+type Measured = Omit<NodeMetrics, "p50Ms" | "p99Ms"> & {
+  readonly p50Ms: number;
+  readonly p99Ms: number;
+};
+
 /** The metrics serving a node produces; the engine adds the routing ones. */
 type ServedMetrics = Omit<
-  NodeMetrics,
+  Measured,
   "downstreamErrorRate" | "completedRate" | "jobCompletedRate" | "enqueuedRate"
 >;
 
 /** What a node did this tick, kept until its downstreams have been served. */
 interface Served {
-  readonly metrics: Omit<NodeMetrics, "downstreamErrorRate">;
+  readonly metrics: Omit<Measured, "downstreamErrorRate">;
   /** Share of the node's requests calling each edge (callShares). */
   readonly shares: readonly number[];
   readonly edges: readonly Edge[];
@@ -898,7 +911,7 @@ function serveBroker(
   pulls: readonly number[],
   time: { dtSeconds: number; fromSeconds: number; toSeconds: number },
 ): {
-  metrics: Omit<NodeMetrics, "downstreamErrorRate">;
+  metrics: Omit<Measured, "downstreamErrorRate">;
   /** Live requests answered here, by type, req/s. */
   answered: TrafficMix;
   /** Jobs handed to each edge's consumer, by type, req/s. */
@@ -1077,10 +1090,14 @@ function withDownstreamErrors(
       0,
     );
     failShare.set(id, own + (1 - own) * callsFailing);
+    // No latency to report without successful requests behind it.
+    const measured = metrics.servedRate >= simDefaults.minMeasuredRate.value;
     result.set(
       id,
       Object.freeze({
         ...metrics,
+        p50Ms: measured ? metrics.p50Ms : null,
+        p99Ms: measured ? metrics.p99Ms : null,
         downstreamErrorRate: metrics.servedRate * callsFailing,
       }),
     );
@@ -1091,16 +1108,25 @@ function withDownstreamErrors(
   });
 }
 
-/** Latency of the paths reaching a point: traffic weight, weighted p50 sum, worst p99. */
+/**
+ * Latency of the paths reaching a point: traffic weight, weighted p50 sum,
+ * and the worst p99, over the paths carrying at least minMeasuredRate
+ * (p99Max) and over all of them (p99Any).
+ */
 interface PathLatency {
   weight: number;
   p50Sum: number;
   p99Max: number;
+  p99Any: number;
+  measured: boolean;
+}
+
+function emptyPath(): PathLatency {
+  return { weight: 0, p50Sum: 0, p99Max: 0, p99Any: 0, measured: false };
 }
 
 function emptyPaths(): Record<RequestType, PathLatency> {
-  const empty = (): PathLatency => ({ weight: 0, p50Sum: 0, p99Max: 0 });
-  return { read: empty(), write: empty(), static: empty() };
+  return { read: emptyPath(), write: emptyPath(), static: emptyPath() };
 }
 
 /** Adds `rate` req/s of traffic whose path so far took p50Ms / p99Ms. */
@@ -1113,7 +1139,20 @@ function addPath(
   if (rate <= 0) return;
   into.weight += rate;
   into.p50Sum += rate * p50Ms;
-  into.p99Max = Math.max(into.p99Max, p99Ms);
+  into.p99Any = Math.max(into.p99Any, p99Ms);
+  if (rate >= simDefaults.minMeasuredRate.value) {
+    into.p99Max = Math.max(into.p99Max, p99Ms);
+    into.measured = true;
+  }
+}
+
+/**
+ * The worst p99 of the paths: of those that complete a measurable rate (a
+ * trickle leaking out of a draining queue does not set the tail), or of
+ * all of them if none does.
+ */
+function worstP99(paths: PathLatency): number {
+  return paths.measured ? paths.p99Max : paths.p99Any;
 }
 
 function meanP50(paths: PathLatency): number {
