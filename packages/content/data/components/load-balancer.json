@@ -1,28 +1,28 @@
 {
   "id": "load-balancer",
-  "name": "Load balancer",
+  "name": "Load balancer (AWS ALB)",
   "serviceTimeMs": {
     "value": 0.4,
-    "source": "HAProxy blog, \"HAProxy Forwards Over 2 Million HTTP Requests per Second on a Single AWS Arm Instance\" (2021): HAProxy 2.4 \"adds up to 389 microseconds on average\" (2.3: \"at most 400 microseconds on average\") over a direct client-server connection, network hop included. https://www.haproxy.com/blog/haproxy-forwards-over-2-million-http-requests-per-second-on-a-single-aws-arm-instance"
+    "source": "AWS publishes no figure for the latency an ALB adds, so a software L7 proxy's is used as a stand-in: HAProxy 2.4 \"adds up to 389 microseconds on average\" (2.3: \"at most 400 microseconds on average\") over a direct client-server connection, network hop included (HAProxy blog, \"HAProxy Forwards Over 2 Million HTTP Requests per Second on a Single AWS Arm Instance\", 2021). https://www.haproxy.com/blog/haproxy-forwards-over-2-million-http-requests-per-second-on-a-single-aws-arm-instance"
   },
   "concurrencyPerInstance": {
-    "value": 256,
-    "source": "nginx defaults: worker_processes 1 and worker_connections 512 (F5/NGINX, \"Tuning NGINX for Performance\": \"The default is 512\"), and a proxied request takes two connections, \"one ... for the client connection and another for the connection to the proxied server\": 512 / 2 = 256 requests in flight per instance. A sync call holds its slot until the target answers, which is what limits an event-driven proxy. The derived 256 × 1000 / 0.4 ms = 640,000 req/s is a connection limit, not a CPU one (HAProxy reached ~2 million req/s on 46 cores, ~45,000 per core, same HAProxy blog); town traffic stays far below both. https://www.f5.com/company/blog/nginx/tuning-nginx"
+    "value": 100000,
+    "source": "Modeled as a managed AWS Application Load Balancer, which has no practical connection limit at town scale: \"Application Load Balancers automatically scale to support detected workloads and meet capacity needs\" (Elastic Load Balancing docs, Capacity reservations for your Application Load Balancer, https://docs.aws.amazon.com/elasticloadbalancing/latest/application/capacity-unit-reservation.html). Active connections are a billing dimension, not a limit (one LCU = \"3,000 active connections per minute\", https://aws.amazon.com/elasticloadbalancing/pricing/). 100,000 connections stands in for \"unlimited\": a request holds one while its target answers, and even 100 req/s held for the full 60 s timeout is 6,000."
   },
   "costPerInstanceHour": {
     "value": 0.0225,
-    "source": "AWS Application Load Balancer, US East: $0.0225 per ALB-hour (Elastic Load Balancing pricing). Usage is billed on top at $0.008 per LCU-hour (one LCU = 25 new connections/s, 3,000 active connections/min, 1 GB/h or 1,000 rule evaluations/s); not modeled, as town traffic stays around one LCU. https://aws.amazon.com/elasticloadbalancing/pricing/"
+    "source": "AWS Application Load Balancer, US East (N. Virginia): $0.0225 per ALB-hour, the hourly charge in the Elastic Load Balancing pricing page's US-East-1 example. Usage is billed on top at $0.008 per LCU-hour (one LCU = 25 new connections/s, 3,000 active connections per minute, 1 GB/h or 1,000 rule evaluations/s, billed on the highest); not modeled, as town traffic stays around one LCU. https://aws.amazon.com/elasticloadbalancing/pricing/"
   },
   "queueCapacity": {
-    "value": 511,
-    "source": "nginx default listen() backlog on Linux, 511 connections (nginx docs, ngx_http_core_module listen backlog), as for the app server. https://nginx.org/en/docs/http/ngx_http_core_module.html#listen"
+    "value": 100000,
+    "source": "AWS documents no request queue for an Application Load Balancer: it serves every request on a connection, and those scale automatically (see concurrencyPerInstance; Elastic Load Balancing docs, https://docs.aws.amazon.com/elasticloadbalancing/latest/application/capacity-unit-reservation.html). Stand-in as large as the connection limit, so at town scale the balancer never queues or drops; not a measured figure."
   },
   "timeoutMs": {
     "value": 60000,
-    "source": "nginx proxy_read_timeout default 60 s, the time it waits for the proxied server's response before a 504 (Baeldung, \"Nginx Timeouts\": \"default 60\", in seconds). https://www.baeldung.com/linux/nginx-timeouts"
+    "source": "AWS Application Load Balancer connection idle timeout: \"By default, Elastic Load Balancing sets the idle timeout value for your load balancer to 60 seconds\" (Edit attributes for your Application Load Balancer, https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html). A target that takes longer to answer gets the client a 504: \"Check whether the maximum value for the TargetResponseTime metric frequently reaches the load balancer's idle timeout, as this issue can cause 504 errors\" (AWS re:Post, https://www.repost.aws/knowledge-center/504-error-alb)."
   },
   "healthChecks": {
     "value": true,
-    "source": "Load balancers health-check their targets and route only to healthy ones (HAProxy `check` server option; AWS ALB target group health checks). Detection is modeled as instant; real checks take a few intervals to mark a target down."
+    "source": "AWS Application Load Balancer target group health checks: the balancer routes only to healthy targets (Elastic Load Balancing docs, Health checks for Application Load Balancer target groups, https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html). Detection is modeled as instant; real checks take a few intervals to mark a target down."
   }
 }

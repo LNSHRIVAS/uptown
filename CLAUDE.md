@@ -55,7 +55,10 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   instances (`setNodeDown(sim, id, down)` changes it during a run, scenario
   `events` too). A down node serves nothing: requests reaching it fail at
   once (a sync call to it returns at once, R = 0) and what it held when it
-  went down is lost as errors. A flagged node still bills its instances.
+  went down is lost as errors. Simplification: requests it had already
+  handed downstream (its inCall) finish there and count as throughput,
+  because the flow cannot tell whose they are; in reality its clients lose
+  them too. A flagged node still bills its instances.
   A node whose spec has `healthChecks` (the load balancer) routes only to
   targets that are up, re-splitting the weights over them, and fails the
   requests of a type with no healthy target left (a 503). Simplification:
@@ -67,7 +70,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   - utilization ρ = λ / capacity
   - one continuous queue model on both sides of ρ = 1 (pointwise stationary
     fluid flow approximation): the node carries N, requests waiting or in
-    service, between ticks. N maps to an effective utilization ρe whose
+    its own service (not those in a sync call), between ticks. N maps to an effective utilization ρe whose
     steady-state M/M/c occupancy is N, using Sakasegawa
     `Lq ≈ ρ^√(2(c+1)) / (1 − ρ)` (i.e. `Wq ≈ S × ρ^(√(2(c+1)) − 1) / (c × (1 − ρ))`).
     Each tick solves N' = N + (λ − capacity × ρe(N')) × dt (backward Euler).
@@ -82,7 +85,8 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     timeouts) when T is short next to Wq, and matches the exact tail at heavy
     load (C → 1), where timeouts matter. When T ≫ Wq at lighter load it
     understates them, but both are then negligible
-  - forward served rate downstream
+  - hand on downstream, in the same tick, the rate that finished its own
+    work (sync callers too; see two-phase callers)
 - **Latency percentiles**: service time S is taken as fixed. The wait splits
   into a random part (Sakasegawa Wq at min(ρ, ρe), exponential) and a FIFO
   backlog part (the rest, nearly deterministic, e.g. while draining), so
@@ -103,9 +107,26 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     total weight of the edges accepting type t (the same split routing uses)
   - downstream time D_i = min(T_i, Σ_sync e f_e × R_to(e)), capped at the
     caller's timeout because the caller then gives up and frees the thread
-  - effective service time S_eff = S + D drives capacity, ρ, Sakasegawa and
-    the fluid queue. N carries over when S_eff changes (occupancy does not
-    depend on S), so only the drain rate moves
+  - effective service time S_eff = S + D is how long a thread is held. It
+    drives capacity (c × 1000 / S_eff), ρ and Sakasegawa: a waiting request
+    needs a whole thread for S + D, so the wait is the M/M/c one with c
+    threads and service time S_eff
+  - **two-phase callers**: a request is handed downstream as soon as its own
+    work is done (its queue wait + S), so during the call it waits in the
+    downstream's queue and is counted there, never at the caller. The
+    caller's thread stays held while the call is in flight:
+    inCall = Σ_sync forwardRate_e × R_e = outflow × D / 1000 (Little's law,
+    with R from the previous tick), at most c, and capped by the timeout
+    through D ≤ T. The node's own N counts only requests waiting or in own
+    work, N(ρe) = Lq(ρe) + c·ρe·S/S_eff: of the c·ρe busy threads the share
+    S/S_eff does own work and the rest are inCall. So own work runs on the
+    free threads c_avail = c − inCall with service time S, and at steady
+    state λ = c × 1000 / (S + D) as before. Utilization stays thread
+    occupancy, (own work + inCall) / c. inCall is thread occupancy, not a
+    copy of the request. When D changes, N carries over and maps to a new
+    ρe; own work keeps draining at its rate. Every request leaving own work
+    is taken to hold its thread for D, including one that timed out in the
+    queue (the same simplification as for its share of S_eff)
   - the response a caller sees from node j is
     R_j = (1 − dropShare_j) × (S_eff,j + min(Wq_j, T_j)): dropped calls are
     rejected at once (fail fast), the rest hold the caller for S_eff plus
@@ -125,7 +146,7 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
     down, from this tick (reporting only, no lag):
     fail_j = own_j + (1 − own_j) × Σ_sync f_e × fail_to(e). System totals
     count each failure once, where it happened, so requests are conserved:
-    offered = throughput + errors + change in ΣN
+    offered = throughput + errors + change in ΣN (inCall is not in ΣN)
   - abandoned calls: with D fixed, a request whose wait passes T fails in
     the caller's queue and never calls; one with T − D < wait ≤ T fails
     *mid-call*, P(wait > T − D) − P(wait > T): the caller counts it as an
@@ -140,22 +161,19 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   - async edges do not hold the thread, add nothing to D and their failures
     are not the caller's. Their traffic is otherwise accounted as today;
     fire-and-forget completion comes with the queue component
-  - simplifications: the caller forwards to its downstream what it served
-    (sequential flow accounting), so the downstream sees the load about one
-    S_eff later than in reality (steady-state rates are identical); D is
-    the downstream's *mean* response, taken as fixed (no spread), so a
-    caller whose D crosses its timeout flips from passing to failing
-    sharply. Combined with the one-tick lag, a caller deep in overload
-    whose queue wait is nearly FIFO can flip every tick between serving
-    and timing out everything (a period-2 cycle; its average is
-    plausible, the per-tick values are not); dropped calls fail fast, whereas a full Linux listen backlog
-    silently drops SYNs and the client retries for seconds
-- **Queue state**: each node's N (by request type) is carried in
-  `Sim.queues` between ticks as plain immutable data, so overload builds up
-  over time and drains afterwards.
+  - simplifications: D is the downstream's *mean* response, taken as
+    fixed (no spread), so a caller whose D crosses its timeout flips from
+    passing to failing sharply (see Known issues for what this does with
+    the one-tick lag); dropped calls fail fast, whereas a full Linux listen
+    backlog silently drops SYNs and the client retries for seconds
+- **Queue state**: each node's N (by request type: requests waiting or in
+  its own work, not those in a sync call) is carried in `Sim.queues` between
+  ticks as plain immutable data, so overload builds up over time and drains
+  afterwards.
 - **Snapshot** per tick: per-node {down, arrivalRate, servedRate, errorRate,
   downstreamErrorRate, wastedRate, utilization, queueDepth, p50, p99, cost,
-  downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R)}, plus system totals {offered,
+  downstreamMs (D), effectiveServiceMs (S_eff), responseMs (R), inCall
+  (threads or connections held waiting on sync calls)}, plus system totals {offered,
   throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
 - **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
   its nodes' own p50s/p99s. A node's reported p50/p99 include the D it
@@ -175,6 +193,20 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   until a real component exists, and every override needs a `source` or
   `reason`. Edges take `filter`, `mode` and `weight`; `events` mark nodes
   down or up at a time.
+
+## Known issues
+
+- **Period-2 flicker deep in overload.** D is a fixed mean read with a
+  one-tick lag, so a caller whose queue wait is nearly FIFO and close to
+  T − D can alternate every tick: one tick it serves and loads its
+  downstream, which raises R; the next its requests all time out in the
+  queue and never call, which lowers R again. The average is plausible,
+  the per-tick values are not. Example: an app (8 threads, S = 20 ms,
+  T = 1 s, queue 50) calling a database (2 threads, S = 50 ms) at 80 req/s
+  alternates between ~0 and ~63 req/s served (mean 31). Two-phase callers
+  did not change it. None of the shipped scenarios shows it. Possible
+  fixes: model the downstream time as random (smooths the timeout cliff)
+  or damp R.
 
 ## Hard rules
 

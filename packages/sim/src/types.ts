@@ -140,9 +140,10 @@ export interface Sim {
   readonly tick: number;
   readonly rng: RngState;
   /**
-   * Requests at each node (waiting or in service) at the end of the last
-   * tick, by request type, keyed by node id. This is the queue state that
-   * makes load build up and drain over time instead of jumping.
+   * Requests at each node (waiting, or in the node's own work) at the end
+   * of the last tick, by request type, keyed by node id. This is the queue
+   * state that makes load build up and drain over time instead of jumping.
+   * A request in a sync call is counted at the downstream it called, once.
    */
   readonly queues: Readonly<Record<string, TrafficMix>>;
   /**
@@ -169,7 +170,7 @@ export interface NodeMetrics {
   readonly down: boolean;
   /** λ: total inbound rate, req/s, abandoned load included. */
   readonly arrivalRate: number;
-  /** Rate of live requests completed in time and forwarded downstream, req/s. */
+  /** Rate of live requests that finished this node's own work in time and were handed downstream (or completed here), req/s. */
   readonly servedRate: number;
   /**
    * Rate of live requests that failed at this node, req/s: dropped, timed
@@ -213,6 +214,14 @@ export interface NodeMetrics {
    * timeout).
    */
   readonly responseMs: number;
+  /**
+   * Threads (a balancer's connections) held waiting on sync calls, at the
+   * end of the tick: requests handed on per second × D, by Little's law.
+   * The requests themselves wait at the downstreams, which count them; a
+   * caller hands a request on as soon as its own work is done. Together
+   * with the threads doing own work these make up utilization.
+   */
+  readonly inCall: number;
 }
 
 /**

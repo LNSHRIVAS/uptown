@@ -272,16 +272,28 @@ describe("load-balancer-three-servers", () => {
     );
     expect(at(95).totals.p50Ms).toBeGreaterThan(10 * at(35).totals.p50Ms);
     expect(at(95).totals.throughput).toBeLessThan(30.5);
-    // Few requests fail yet: waits are still under the 30 s timeout.
-    expect(at(95).totals.errorFraction).toBeLessThan(0.02);
+    // The backlog waits at the two servers, whose waits now reach ~13 s:
+    // the slowest few percent pass their 30 s timeout and fail.
+    expect(at(95).totals.errorFraction).toBeGreaterThan(0.01);
+    expect(at(95).totals.errorFraction).toBeLessThan(0.15);
   });
 
-  it("the balancer's connections fill up with requests waiting behind it", () => {
-    // 256 slots, each held for the servers' growing response time.
-    expect(node(99, "lb").utilization).toBeGreaterThan(0.9);
-    expect(node(99, "lb").responseMs).toBeGreaterThan(
-      10 * node(35, "lb").responseMs,
-    );
+  it("requests queue at the app servers, not inside the balancer", () => {
+    // After 60 s at 120% the two servers hold the backlog, ~6 req/s × 60 s
+    // split between them. The balancer only holds a connection per request
+    // in flight; it has no queue and is nowhere near its connection limit.
+    for (const id of ["app1", "app2"]) {
+      expect(node(99, id).queueDepth).toBeGreaterThan(150);
+    }
+    const lb = node(99, "lb");
+    expect(lb.queueDepth).toBeLessThan(1);
+    expect(lb.inCall).toBeGreaterThan(300);
+    expect(lb.utilization).toBeLessThan(0.05);
+    expect(lb.responseMs).toBeGreaterThan(10 * node(35, "lb").responseMs);
+    for (const s of seconds) {
+      const balancer = s.nodes.find((n) => n.nodeId === "lb")!;
+      expect(balancer.queueDepth).toBeLessThan(1);
+    }
   });
 
   it("after app3 comes back, the backlog drains and the system returns to steady state", () => {
@@ -323,15 +335,38 @@ describe("database-cascade", () => {
     // Throughput tops out near 29 req/s, below both the servers' own 45
     // and the 9 × 1000 / 250 ms = 36 the database's bare 50 ms would allow:
     // its queueing delay costs the rest.
+    const peak = Math.max(...seconds.map((s) => s.totals.throughput));
+    expect(peak).toBeGreaterThan(28);
+    expect(peak).toBeLessThan(30);
+    // The backlog keeps building at the servers until their queue waits
+    // near the 30 s timeout: then requests time out there, before calling
+    // the database, and goodput sinks below the peak.
     expect(end.totals.offeredRate).toBeCloseTo(39, 6);
-    expect(end.totals.throughput).toBeGreaterThan(27);
-    expect(end.totals.throughput).toBeLessThan(30);
     expect(end.totals.p50Ms).toBeGreaterThan(10_000);
+    expect(end.totals.errorRate).toBeGreaterThan(5);
+    expect(end.totals.throughput).toBeLessThan(peak - 3);
+  });
+
+  it("the app servers stay the bottleneck: the balancer never saturates or queues", () => {
+    for (const s of seconds) {
+      const lb = s.nodes.find((n) => n.nodeId === "lb")!;
+      expect(lb.utilization).toBeLessThan(0.05);
+      expect(lb.queueDepth).toBeLessThan(1);
+      for (const id of ["app1", "app2", "app3"]) {
+        const app = s.nodes.find((n) => n.nodeId === id)!;
+        expect(app.utilization).toBeGreaterThan(lb.utilization);
+      }
+    }
+    // Past saturation the backlog keeps building at the servers.
+    expect(node(180, "app1").queueDepth).toBeGreaterThan(
+      node(130, "app1").queueDepth + 100,
+    );
   });
 
   it("each server thread is held for its own 200 ms plus the database's response", () => {
-    const app = node(170, "app1");
-    const db = node(170, "db");
+    // At 110 s: saturated, before timeouts thin out the database's load.
+    const app = node(110, "app1");
+    const db = node(110, "db");
     expect(db.responseMs).toBeGreaterThan(90); // 50 ms S + queueing
     expect(app.downstreamMs).toBeCloseTo(db.responseMs, 0);
     expect(app.effectiveServiceMs).toBeCloseTo(200 + db.responseMs, 0);

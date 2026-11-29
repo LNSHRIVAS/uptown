@@ -1,6 +1,6 @@
 {
   "name": "Load balancer, three servers, one goes down",
-  "description": "The town sends a steady 36 req/s through a load balancer to three app servers (15 req/s each), spread evenly: each runs at 80% with p50 ≈ 350 ms. At 40 s app3 goes down. The balancer stops sending to it, so the other two get more than they can serve: their queues grow and p50 climbs past 4 s. The balancer holds a connection open for every request waiting behind it, so by 100 s it has used nearly all 256 of them, and a longer outage would overload it too. At 100 s app3 comes back and the backlog drains within about a minute.",
+  "description": "The town sends a steady 36 req/s through an AWS Application Load Balancer to three app servers (15 req/s each), spread evenly: each runs at 80% with p50 ≈ 350 ms. At 40 s app3 goes down. The balancer stops sending to it, so the other two get more than they can serve: the backlog queues at them, ~200 requests each by 100 s, and p50 climbs past 9 s; the slowest requests start to pass the servers' 30 s timeout. The balancer itself only holds a connection open per request in flight (~480 by 100 s), a sliver of what an ALB handles. At 100 s app3 comes back and the backlog drains within about a minute.",
   "seed": 1,
   "durationSeconds": 200,
   "nodes": [

@@ -11,6 +11,13 @@
 // - N determines an effective server utilization ρe: the one whose
 //   steady-state M/M/c occupancy N(ρ) = Lq(ρ) + c·ρ equals N, with Lq from
 //   Sakasegawa. The servers complete c·ρe / S requests per second.
+// - Two-phase sync callers: a thread is held for S_eff = S + D, its own work
+//   S and then D in sync calls. A request is handed downstream as soon as
+//   its own work is done, so during the call it is counted at the
+//   downstream, not here. Of the c·ρe busy threads, c·ρe·S/S_eff are doing
+//   own work and the rest, inCall = c·ρe·D/S_eff, are held waiting on calls.
+//   N counts only the requests here, N(ρ) = Lq(ρ) + c·ρ·S/S_eff, and inCall
+//   is thread occupancy: by Little's law, the rate handed on × D.
 // - Each tick solves N' = N + (λ − capacity·ρe(N'))·dt (backward Euler, so
 //   it is stable however short S is relative to the tick).
 //
@@ -40,14 +47,20 @@ export interface QueueInput {
   readonly timeoutMs: number;
   /** Length of the tick, s. */
   readonly dtSeconds: number;
-  /** N: requests at the node (waiting or in service) from earlier ticks. */
+  /**
+   * N: requests at the node from earlier ticks, waiting or in its own work.
+   * Requests in a sync call are counted at the downstream, not here.
+   */
   readonly inSystem: number;
 }
 
 /** What happened at the node this tick. Rates are averaged over the tick. */
 export interface QueueResult {
   readonly arrivalRate: number;
-  /** Requests completed in time per second (forwarded downstream). */
+  /**
+   * Requests per second that finished the node's own work in time and are
+   * handed downstream (or complete here if they call nothing).
+   */
   readonly servedRate: number;
   /** Requests per second turned away because the queue was full. */
   readonly droppedRate: number;
@@ -63,8 +76,14 @@ export interface QueueResult {
   readonly errorRate: number;
   /** ρ = λ / capacity. Can exceed 1. */
   readonly utilization: number;
-  /** N at the end of the tick, carried to the next one. */
+  /** N at the end of the tick, carried to the next one (see QueueInput.inSystem). */
   readonly inSystem: number;
+  /**
+   * Threads held waiting on sync calls at the end of the tick: requests
+   * handed on per second × D (Little's law). Thread occupancy, not
+   * requests: those are counted at the downstreams. 0 when D = 0.
+   */
+  readonly inCall: number;
   /** Lq: requests waiting (not in service) at the end of the tick. */
   readonly queueDepth: number;
   /** Mean queueing delay of a request leaving now, ms: fifoWaitMs + randomWaitMs. */
@@ -174,10 +193,13 @@ export function serveQueue(input: QueueInput): QueueResult {
   const capacity = (servers * MS_PER_SECOND) / effectiveServiceMs;
   const utilization = arrivalRate / capacity;
 
-  // Occupancy at effective utilization ρe, and what is left after a tick of
-  // service at that utilization. Both increase with ρe.
+  // Requests here at effective utilization ρe, and what is left after a tick
+  // of service at that utilization. Both increase with ρe. Of the c·ρe busy
+  // threads only the share S / S_eff holds a request here; the rest are in
+  // sync calls, whose requests the downstreams hold.
+  const ownShare = serviceTimeMs / effectiveServiceMs;
   const occupancy = (rho: number) =>
-    steadyQueueLength(rho, servers) + servers * rho;
+    steadyQueueLength(rho, servers) + servers * rho * ownShare;
   const afterTick = (rho: number) =>
     occupancy(rho) + capacity * rho * dtSeconds;
 
@@ -256,6 +278,10 @@ export function serveQueue(input: QueueInput): QueueResult {
     errorRate: droppedRate + timedOutRate,
     utilization,
     inSystem: nextInSystem,
+    // Every request leaving holds its thread for D, as in S_eff (a request
+    // that timed out in the queue included, the same simplification as for
+    // its share of the servers' time).
+    inCall: (outflowRate * downstreamMs) / MS_PER_SECOND,
     queueDepth,
     waitMs,
     fifoWaitMs,

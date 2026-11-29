@@ -414,6 +414,9 @@ type NodeResult = ReturnType<typeof serveNode>;
  * (connection refused), and so does every live request it held: those are
  * lost as it goes down. Abandoned load just stops, as its callers already
  * counted it. A call to it returns at once, so it holds no caller's thread.
+ * Requests it had already handed downstream are not here: they finish at
+ * the downstream (a simplification, CLAUDE.md: the flow cannot tell whose
+ * they are), and its threads stop holding calls.
  */
 function serveDownNode(
   node: NodeInstance,
@@ -444,6 +447,7 @@ function serveDownNode(
       downstreamMs: 0,
       effectiveServiceMs: spec.serviceTimeMs,
       responseMs: 0,
+      inCall: 0,
     }),
   };
 }
@@ -563,6 +567,7 @@ function serveNode(
       downstreamMs,
       effectiveServiceMs: q.effectiveServiceMs,
       responseMs,
+      inCall: q.inCall,
     }),
   };
 }

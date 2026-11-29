@@ -451,6 +451,26 @@ describe("serveQueue with sync calls", () => {
     expect(r.abandonedRate).toBeLessThan(r.timedOutRate);
   });
 
+  it("holds only own work: N = Lq + c·ρ·S/S_eff, and the rest of the busy threads are inCall", () => {
+    const D = 100;
+    const r = steady(D);
+    const outflow = r.servedRate + r.timedOutRate;
+    // Busy threads c·ρ split S : D between own work and calls.
+    expect(r.utilization).toBeCloseTo(0.9, 6);
+    expect(r.inSystem).toBeCloseTo(r.queueDepth + 2 * 0.9 * (20 / 120), 6);
+    expect(r.inCall).toBeCloseTo(2 * 0.9 * (D / 120), 6);
+    // Little's law: what is handed on per second × D.
+    expect(r.inCall).toBeCloseTo((outflow * D) / 1000, 6);
+    // Own work drains on the threads not in a call, at service time S.
+    expect(r.inSystem - r.queueDepth).toBeCloseTo((outflow * 20) / 1000, 6);
+  });
+
+  it("with no downstream nothing is in a call and the model is the plain M/M/c", () => {
+    const r = steady(0);
+    expect(r.inCall).toBe(0);
+    expect(r.inSystem).toBeCloseTo(r.queueDepth + 2 * 0.9, 6);
+  });
+
   it("with no downstream nothing fails mid-call", () => {
     const r = steady(0);
     expect(r.timedOutRate).toBeGreaterThan(0);

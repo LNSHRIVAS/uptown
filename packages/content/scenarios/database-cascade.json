@@ -1,6 +1,6 @@
 {
   "name": "Slow database saturates the app servers",
-  "description": "Traffic ramps from 15 to 39 req/s through a load balancer to three app servers, which call one database on every request. Alone the three servers handle 45 req/s, but each request holds a Puma thread while it waits on the database (200 ms of work plus the database's response). As traffic rises the database queues a little and answers in ~105 ms instead of 50, so each thread is busy ~305 ms and the servers top out near 29 req/s. Past about 85 s they saturate, their queues fill and latency climbs to tens of seconds, while the database itself stays near 72% utilization: it never looks like the problem.",
+  "description": "Traffic ramps from 15 to 39 req/s through an AWS Application Load Balancer to three app servers, which call one database on every request. Alone the three servers handle 45 req/s, but each request holds a Puma thread while it waits on the database (200 ms of work plus the database's response). As traffic rises the database queues a little and answers in ~105 ms instead of 50, so each thread is busy ~305 ms and the servers top out near 29 req/s. Past about 80 s they saturate and the backlog builds in their queues; by 120 s waits near the 30 s timeout and requests start failing there, before they reach the database. The database stays below 75% throughout and the balancer, holding a connection per request in flight, never comes close to its limits: neither looks like the problem.",
   "seed": 1,
   "durationSeconds": 180,
   "nodes": [
