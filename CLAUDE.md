@@ -81,7 +81,17 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   `Sim.queues` between ticks as plain immutable data, so overload builds up
   over time and drains afterwards.
 - **Snapshot** per tick: per-node {arrivalRate, servedRate, errorRate,
-  utilization, queueDepth, p50, p99, cost}, plus system totals.
+  utilization, queueDepth, p50, p99, cost}, plus system totals {offered,
+  throughput, errorRate, errorFraction, p50, p99, cost per hour and month}.
+- **End-to-end latency (simplification)**: a path's p50/p99 is the sum of
+  its nodes' p50s/p99s. Summing percentiles overstates the true end-to-end
+  percentile (tails rarely line up), so it is conservative. Across several
+  paths, p50 is traffic-weighted over the paths that complete requests and
+  p99 is the worst such path's.
+- **Traffic** is an input to step(), not part of the topology: each tick
+  takes the load offered per entry node. Clients (constant or piecewise-
+  linear rate, read/write/static mix in percent) produce it via
+  clientTraffic(clients, t).
 
 ## Hard rules
 
