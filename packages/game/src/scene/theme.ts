@@ -82,8 +82,8 @@ export const theme = {
   colors: {
     background: "#dfeee6",
     ground: "#eef4ea",
-    gridCell: "#d5e2d3",
-    gridSection: "#bccfbb",
+    gridCell: "#d9e3d4",
+    gridSection: "#c3d3bf",
     /** A down node's body, whatever its kind. */
     down: "#a7aaa6",
     downAccent: "#c9cbc7",
@@ -148,6 +148,22 @@ export const theme = {
     /** Height the fit allows for above the ground (tallest block + label). */
     fitHeight: 2.5,
   },
+  lighting: {
+    ambient: 1.5,
+    sun: 2.2,
+    /** Where the sun shines from, relative to the centre of the floor. */
+    sunOffset: [-10, 22, 14],
+    /** Shadow map size, pixels. */
+    shadowMapSize: 2048,
+  },
+  grid: {
+    cellSize: 1,
+    sectionSize: 5,
+    cellThickness: 0.6,
+    sectionThickness: 1,
+  },
+  /** A ghost unit (a node with no instances): how see-through it is. */
+  ghostOpacity: 0.3,
   timings: {
     /** A node greying out when it goes down, or colouring back in. */
     downFadeMs: 350,

@@ -1,9 +1,9 @@
+import { DataCenterView } from "./scene/DataCenterView";
 import { Controls } from "./ui/Controls";
 import { Finished } from "./ui/Finished";
 import { NodeList } from "./ui/NodeList";
 import { ScenarioPicker } from "./ui/ScenarioPicker";
 import { TotalsReadout } from "./ui/TotalsReadout";
-import { TownCanvas } from "./ui/TownCanvas";
 import { useUi } from "./store";
 
 export function App() {
@@ -28,7 +28,7 @@ export function App() {
           <NodeList />
         </section>
         <section className="canvas">
-          <TownCanvas />
+          <DataCenterView />
         </section>
       </main>
     </div>
