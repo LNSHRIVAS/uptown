@@ -3,8 +3,10 @@
 // and each path is checked against the caller's timeout on its own: a slow
 // miss times out even when fast hits keep the mean downstream time low.
 
+import exportScenario from "@uptown/content/scenarios/database-cascade-cache-export.json";
 import { describe, expect, it } from "vitest";
 import { createSim, run } from "./engine";
+import { parseScenario, runScenario } from "./scenario";
 import { serveQueue } from "./queue";
 import type {
   ComponentSpec,
@@ -245,5 +247,39 @@ describe("per-path timeouts across edges", () => {
     const { snapshots } = settle(split, traffic);
     const last = snapshots.at(-1)!;
     expect(last.totals.throughput + last.totals.errorRate).toBeCloseTo(20, 2);
+  });
+});
+
+describe("the report-export scenario: a slow database behind a cache", () => {
+  const seconds: Snapshot[] = [];
+  runScenario(parseScenario(exportScenario), (s) => seconds.push(s));
+  const at = (t: number) => seconds[t - 1]!;
+  const apps = ["app1", "app2", "app3"];
+  const sumOver = (s: Snapshot, f: (m: NodeMetrics) => number) =>
+    apps.reduce((sum, id) => sum + f(metrics(s, id)), 0);
+  const missShare = 0.9 * 0.07 + 0.1; // read misses and every write
+
+  it("is calm before and after the export", () => {
+    for (const t of [30, 60, 200]) {
+      expect(at(t).totals.errorRate).toBeLessThan(1e-6);
+      expect(at(t).totals.throughput).toBeCloseTo(40, 1);
+    }
+  });
+
+  it("during the export, misses and writes time out at the app while hits answer", () => {
+    const s = at(140);
+    const db = metrics(s, "db");
+    expect(db.responseMs).toBeGreaterThan(1_000); // past the app's 1 s
+    // The app's mean D stays far below its timeout...
+    for (const id of apps)
+      expect(metrics(s, id).downstreamMs).toBeLessThan(250);
+    // ...yet the share on the slow path fails, and about only that.
+    expect(sumOver(s, (m) => m.errorRate)).toBeCloseTo(40 * missShare, 0);
+    expect(metrics(s, "cache").completedRate).toBeCloseTo(
+      40 * (1 - missShare),
+      0,
+    );
+    // The app servers are busy, not saturated.
+    for (const id of apps) expect(metrics(s, id).utilization).toBeLessThan(0.9);
   });
 });
