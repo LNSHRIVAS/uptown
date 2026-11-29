@@ -345,6 +345,7 @@ const LABELS: readonly {
 
 function TownLabels({ labels }: { readonly labels: Labels }) {
   const view = useUi((s) => s.view);
+  const grumble = useUi((s) => s.frame?.level?.grumble ?? null);
   return (
     <div
       className="town-labels"
@@ -365,6 +366,19 @@ function TownLabels({ labels }: { readonly labels: Labels }) {
           {l.hint !== undefined && <small>{l.hint}</small>}
         </div>
       ))}
+      {grumble !== null && (
+        <div
+          key={grumble.id}
+          className="grumble"
+          ref={(el) => {
+            if (el === null) labels.current.delete("grumble");
+            else labels.current.set("grumble", el);
+          }}
+        >
+          &ldquo;{grumble.text}&rdquo;
+          {grumble.count > 1 && <small>and others are waiting too</small>}
+        </div>
+      )}
     </div>
   );
 }
@@ -384,6 +398,8 @@ function LabelTracker({
     const dc = layout.dataCenter.centre;
     return new Map([
       ["bakery", new Vector3(b.centre.x, 1.25, b.centre.z)],
+      // A grumble from the crowd, above the bakery's label.
+      ["grumble", new Vector3(b.centre.x, 2.1, b.centre.z)],
       ["data-center", new Vector3(dc.x, 1.15, dc.z)],
     ]);
   }, [layout]);

@@ -29,7 +29,8 @@ import {
 } from "react";
 import { useUi } from "../store";
 import { select, useBuild } from "../ui/builder/buildStore";
-import { BUILD_ROOM, designMap } from "../ui/builder/edits";
+import { buildRoom, designMap } from "../ui/builder/edits";
+import type { Design } from "../worker-api";
 import { DESIGN_SCENARIO_ID } from "../worker-api";
 import { BuildFloor, DoorPiece } from "./BuildFloor";
 import { setFloorProbe, setFloorProjector } from "./pointer";
@@ -85,7 +86,7 @@ export function DataCenterView() {
                 catalog?.service?.door ?? "The door",
               ),
               theme,
-              { floor: buildFloor() },
+              { floor: buildFloor(design) },
             ),
           }
         : scenarioId === null || map === undefined
@@ -124,16 +125,17 @@ export function DataCenterView() {
   );
 }
 
-/** The build room's floor on the plan (BUILD_ROOM, in tiles). */
-function buildFloor(): Floor {
+/** The build room's floor on the plan: sized to the design (buildRoom, in tiles). */
+function buildFloor(design: Design): Floor {
   const cell = theme.grid.cellSize;
+  const room = buildRoom(design);
   return {
     centre: {
-      u: ((BUILD_ROOM.minU + BUILD_ROOM.maxU) / 2) * cell,
-      v: ((BUILD_ROOM.minV + BUILD_ROOM.maxV) / 2) * cell,
+      u: ((room.minU + room.maxU) / 2) * cell,
+      v: ((room.minV + room.maxV) / 2) * cell,
     },
-    width: (BUILD_ROOM.maxU - BUILD_ROOM.minU) * cell,
-    depth: (BUILD_ROOM.maxV - BUILD_ROOM.minV) * cell,
+    width: (room.maxU - room.minU) * cell,
+    depth: (room.maxV - room.minV) * cell,
   };
 }
 

@@ -63,6 +63,8 @@ interface BuildState {
    * selected: the bar offers sync or async for it.
    */
   readonly lastCable: { readonly from: string; readonly to: string } | null;
+  /** The unlocks.json level whose cards the drawer offers (a level's); undefined: content's default. */
+  readonly cardsLevel: string | undefined;
 }
 
 export const useBuild = create<BuildState>()(() => ({
@@ -76,6 +78,7 @@ export const useBuild = create<BuildState>()(() => ({
   drag: null,
   notice: null,
   lastCable: null,
+  cardsLevel: undefined,
 }));
 
 /** The design on the floor now, if any. */
@@ -90,7 +93,10 @@ async function run(design: Design): Promise<void> {
 }
 
 async function refreshCatalog(design: Design): Promise<void> {
-  const catalog = await sim().getCatalog(design.service);
+  const catalog = await sim().getCatalog(
+    design.service,
+    useBuild.getState().cardsLevel,
+  );
   useBuild.setState({ catalog });
 }
 
@@ -105,6 +111,27 @@ async function startWith(design: Design): Promise<void> {
   useUi.getState().setSelected(null);
   await refreshCatalog(design);
   await run(design);
+}
+
+/**
+ * Starts building a level: its empty room, with only the cards the level
+ * unlocks, and the drawer open.
+ */
+export function startLevelBuild(design: Design, cardsLevel: string): void {
+  useBuild.setState({ active: true, cardsLevel, tab: "run" });
+  send(() => startWith(design));
+}
+
+/** Leaves build mode's level state (back to the sandbox's cards). */
+export function resetBuild(): void {
+  useBuild.setState({
+    active: false,
+    history: null,
+    catalog: null,
+    report: null,
+    selection: null,
+    cardsLevel: undefined,
+  });
 }
 
 /**

@@ -179,6 +179,166 @@ export interface WorkerFrame {
   readonly scriptedEvents: boolean;
   /** The last HISTORY_SECONDS simulated seconds, oldest first. */
   readonly history: readonly HistorySample[];
+  /** The level being played, if any (null in the sandbox). */
+  readonly level: LevelFrame | null;
+}
+
+// ---- Levels -------------------------------------------------------------
+
+/** A level as its request card and HUD show it (content's levels.json, read in the worker). */
+export interface LevelInfo {
+  readonly id: string;
+  readonly number: number;
+  readonly title: string;
+  /** The service it builds for (services.json). */
+  readonly service: string;
+  readonly serviceName: string;
+  /** The unlocks.json level whose cards the drawer offers. */
+  readonly cards: string;
+  readonly citizen: {
+    readonly name: string;
+    readonly role: string;
+    /** Which portrait to draw ("rosa"). */
+    readonly portrait: string;
+  };
+  readonly request: {
+    readonly greeting: string;
+    readonly body: readonly string[];
+    readonly signoff: string;
+  };
+  /** Her needs in plain words. */
+  readonly needs: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly detail: string;
+  }[];
+  readonly budgetPerMonth: number;
+  readonly p99GoalMs: number;
+  /** Town clock labels: when the shop opens, the rush starts and the level is judged. */
+  readonly opensAt: string;
+  readonly closesAt: string;
+  readonly rushFrom: string;
+  readonly until: string;
+}
+
+/**
+ * Where a level is: the citizen's request is on screen (briefing), the
+ * player builds before opening (building: the clock waits at opening time
+ * and the morning's first trickle comes in), the day runs (open), or it
+ * was judged (won, lost).
+ */
+export type LevelPhase = "briefing" | "building" | "open" | "won" | "lost";
+
+/** The town clock. */
+export interface LevelClock {
+  /** "12:24". */
+  readonly label: string;
+  /** Town minutes after midnight. */
+  readonly minute: number;
+  /** The routine sending the most traffic now ("Lunch rush"), or null. */
+  readonly period: string | null;
+  /** How far through the day, 0–1. */
+  readonly dayProgress: number;
+}
+
+/** How the run stands against the level's goals. */
+export interface LevelGoals {
+  readonly p99GoalMs: number;
+  /** The last second's p99; null: no data. */
+  readonly p99Ms: number | null;
+  /** Share of the rush's seconds so far within the p99 goal; null before the rush. */
+  readonly p99WithinShare: number | null;
+  /** Share of the rush's requests so far that failed; null before the rush. */
+  readonly errorShare: number | null;
+  readonly costPerMonth: number;
+  readonly budgetPerMonth: number;
+  /** Whether the orders end in a store that keeps them (the requirement checks). */
+  readonly ordersSafe: boolean;
+}
+
+/** A citizen's grumble over the shop: the first sign of trouble. */
+export interface Grumble {
+  readonly id: number;
+  readonly text: string;
+  /** Grumbles combined into this one (1: just this). */
+  readonly count: number;
+}
+
+/** What a chat message is about. */
+export type ChatTone = "slow" | "errors" | "lost" | "recovered" | "phone";
+
+/** A chat message from the level's citizen. */
+export interface ChatMessage {
+  readonly id: number;
+  /** Town clock label when it was sent. */
+  readonly at: string;
+  readonly tone: ChatTone;
+  readonly text: string;
+  /** Customer complaints (grumbles) combined into it since the last message. */
+  readonly complaints: number;
+}
+
+/** The citizen phoning in when errors climb: fix it before the timer runs out. */
+export interface PhoneCall {
+  readonly id: number;
+  readonly state: "ringing" | "resolved" | "missed";
+  readonly text: string;
+  /** Town clock label it started at, and the deadline. */
+  readonly at: string;
+  readonly deadline: string;
+  /** Simulated seconds left (0 once resolved or missed). */
+  readonly secondsLeft: number;
+  readonly timerSeconds: number;
+}
+
+/** A lesson card: a real concept in plain words. */
+export interface Lesson {
+  readonly id: string;
+  readonly concept: string;
+  readonly title: string;
+  readonly body: readonly string[];
+  readonly source: string;
+}
+
+/** A line of a postmortem's timeline. */
+export interface TimelineEntry {
+  /** Town clock label. */
+  readonly at: string;
+  readonly text: string;
+  readonly tone: "info" | "bad" | "good" | "action";
+}
+
+/** How the level ended, and the postmortem generated from the run. */
+export interface LevelResult {
+  readonly won: boolean;
+  readonly headline: string;
+  /** Each goal, met or not, with what the run did. */
+  readonly goals: readonly {
+    readonly label: string;
+    readonly met: boolean;
+    readonly detail: string;
+  }[];
+  readonly timeline: readonly TimelineEntry[];
+  /** What caused the trouble (or kept it away), in plain words. */
+  readonly cause: string;
+  readonly helped: readonly string[];
+  readonly lesson: Lesson;
+}
+
+/** A level's state in a frame. */
+export interface LevelFrame {
+  readonly id: string;
+  readonly phase: LevelPhase;
+  readonly clock: LevelClock;
+  readonly goals: LevelGoals;
+  /** The grumble showing now, if any. */
+  readonly grumble: Grumble | null;
+  /** Every chat message this day, oldest first. */
+  readonly chats: readonly ChatMessage[];
+  /** The latest phone call, if any. */
+  readonly phone: PhoneCall | null;
+  /** Set once judged (won or lost). */
+  readonly result: LevelResult | null;
 }
 
 /** The sizes a component can come in (content's SizeId). */
@@ -257,6 +417,11 @@ export interface DesignReport {
   /** Whether traffic flows: the design had no errors and runs from tick 0. */
   readonly runs: boolean;
   readonly problems: readonly DesignProblem[];
+  /**
+   * Whether it runs and its writes end at stores meeting the service's
+   * requirements (the engine's requirement checks): the orders are safe.
+   */
+  readonly ordersSafe: boolean;
 }
 
 /** One size a card can come in, with its price. */
@@ -299,6 +464,12 @@ export interface CatalogCard {
    * card that does not (it passes writes on to whatever is behind it).
    */
   readonly requirements: readonly CardRequirement[];
+  /**
+   * For a card that passes writes on (a cache-aside cache), what it says
+   * instead of the requirements: "Can't store the orders on its own".
+   * Null for every other card.
+   */
+  readonly aloneHint: string | null;
 }
 
 /** A town service, as build mode shows it. */
@@ -336,6 +507,8 @@ export interface SimWorkerApi {
   setSpeed(speed: Speed): void;
   /** Runs exactly one tick, paused. */
   step(): void;
+  /** Runs `ticks` ticks at once, paused, then posts one frame (stops at the end or a verdict). */
+  advance(ticks: number): void;
   /** The current scenario again from tick 0, paused, with an empty log (same options). */
   restart(): void;
   /** Past the end: keeps playing with the clients at their last rate. */
@@ -358,6 +531,22 @@ export interface SimWorkerApi {
   exportDesign(design: Design): unknown;
   /** Scenario JSON (a saved design or any scenario file) as a design. Throws with what is wrong. */
   importDesign(json: unknown): Design;
+  /** The level's request card and goals. */
+  getLevel(id: string): LevelInfo;
+  /**
+   * Starts a level: its request shows (briefing) over an empty room for
+   * its service, idle. Returns the empty design to build on.
+   */
+  loadLevel(id: string): Design;
+  /**
+   * The player starts building: designs now run with the morning's first
+   * trickle while the clock waits at opening time.
+   */
+  startBuilding(): void;
+  /** Opens the shop: the running design from opening time, with the town's day. */
+  openShop(): void;
+  /** The same design from opening time again, with a fresh day. */
+  retryDay(): void;
   /** Calls `onFrame` with a frame after every change, until replaced. */
   subscribe(onFrame: (frame: WorkerFrame) => void): void;
 }

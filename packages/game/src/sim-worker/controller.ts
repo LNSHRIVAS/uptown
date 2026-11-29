@@ -14,7 +14,9 @@
 import {
   advanceScenario,
   parseScenario,
+  rateAt,
   scenarioFinished,
+  townRateCurve,
   startScenario,
   type Scenario,
   type ScenarioRun,
@@ -28,19 +30,34 @@ import {
   type PlayerAction,
   type Design,
   type DesignReport,
+  type LevelFrame,
   type ScenarioInfo,
   type SimWorkerApi,
   type Speed,
   type WorkerFrame,
 } from "../worker-api";
-import { applyAction, dataCenterMap, nodeState } from "./actions";
+import { actionText, applyAction, dataCenterMap, nodeState } from "./actions";
 import {
   catalog,
+  designChange,
   designReport,
   designToScenario,
   newDesign,
   scenarioToDesign,
 } from "./design";
+import {
+  addEvent,
+  briefing,
+  levelClock,
+  levelGoals,
+  levelInfo,
+  levelRules,
+  openDay,
+  recordTick,
+  type LevelRules,
+  type LevelRun,
+} from "./level";
+import { shownCall, shownGrumble } from "./messages";
 import { addSnapshot, emptyHistory, type History } from "./history";
 
 /** The scenario id a running design takes in frames. */
@@ -102,6 +119,19 @@ export function createController(deps: ControllerDeps): Controller {
   // designs were loaded before it.
   let design: { scenario: Scenario; info: ScenarioInfo } | null = null;
   let revision = 0;
+  // The level being played, if any: its rules, its day so far, the design
+  // on the floor (as built, before the day's traffic replaces its
+  // clients), whether its orders are safe, and how far into the day the
+  // current run started (a rebuild mid-day carries the clock on).
+  let level: {
+    rules: LevelRules;
+    run: LevelRun;
+    design: Design | null;
+    ordersSafe: boolean;
+    dayOffset: number;
+    /** The player chose to watch on past the verdict. */
+    continued: boolean;
+  } | null = null;
 
   let cancelWake: (() => void) | null = null;
   let lastWake = 0;
@@ -117,7 +147,33 @@ export function createController(deps: ControllerDeps): Controller {
     if (run === null) throw new Error("No scenario loaded: call loadScenario");
     return run;
   };
-  const finished = () => run !== null && !keepRunning && scenarioFinished(run);
+  const judged = () =>
+    level !== null && level.run.result !== null && !level.continued;
+  const finished = () =>
+    run !== null && ((!keepRunning && scenarioFinished(run)) || judged());
+  /** Simulated seconds since the shop opened (0 before it opens). */
+  const daySeconds = () =>
+    level === null ||
+    run === null ||
+    level.run.phase === "briefing" ||
+    level.run.phase === "building"
+      ? 0
+      : level.dayOffset + run.sim.tick / run.sim.config.ticksPerSecond;
+
+  function levelFrame(): LevelFrame | null {
+    if (level === null) return null;
+    const { rules, run: lr } = level;
+    return {
+      id: rules.info.id,
+      phase: lr.phase,
+      clock: levelClock(rules, daySeconds()),
+      goals: levelGoals(lr, rules, snapshot, level.ordersSafe),
+      grumble: shownGrumble(lr.messages),
+      chats: lr.messages.chats,
+      phone: shownCall(lr.messages),
+      result: lr.result,
+    };
+  }
 
   function frame(): WorkerFrame {
     const r = current();
@@ -140,6 +196,7 @@ export function createController(deps: ControllerDeps): Controller {
       timing,
       scriptedEvents,
       history: history.samples,
+      level: levelFrame(),
     };
   }
 
@@ -158,6 +215,16 @@ export function createController(deps: ControllerDeps): Controller {
     run = result.run;
     snapshot = result.snapshot;
     history = addSnapshot(history, snapshot);
+    if (level !== null && level.run.phase === "open") {
+      level.run = recordTick(
+        level.run,
+        level.rules,
+        snapshot,
+        daySeconds(),
+        run.sim.topology.nodes,
+        level.ordersSafe,
+      );
+    }
     frameTicks++;
     frameTickMs += ms;
     frameMaxMs = Math.max(frameMaxMs, ms);
@@ -248,9 +315,104 @@ export function createController(deps: ControllerDeps): Controller {
     keepRunning = !events;
   }
 
+  /** Runs a design (any clients) from tick 0; plays unless told not to. */
+  function runDesign(next: Design, play = true): DesignReport {
+    const { report, scenario } = designReport(next);
+    revision++;
+    const d = {
+      scenario,
+      info: {
+        id: DESIGN_ID,
+        name: next.name,
+        description: scenario.description,
+        durationSeconds: scenario.durationSeconds,
+        nodeCount: scenario.topology.nodes.length,
+        eventCount: 0,
+        map: dataCenterMap(scenario),
+        revision,
+      },
+    };
+    // Each edit runs the design afresh, playing at the current speed.
+    start(d.scenario, d.info, false);
+    design = d;
+    if (play) startLoop();
+    emit();
+    return report;
+  }
+
+  /**
+   * The design with the level's traffic at its door: the town's day from
+   * `offsetSeconds` once the shop is open, else (building) the first
+   * trickle at opening time, held.
+   */
+  function levelTraffic(next: Design, offsetSeconds?: number): Design {
+    const { day, visits } = level!.rules;
+    const curve = townRateCurve(day, visits, offsetSeconds ?? 0);
+    const rate =
+      offsetSeconds === undefined
+        ? { kind: "constant", rps: rateAt(curve, 0) }
+        : curve;
+    return {
+      ...next,
+      clients: next.clients.map((c) => ({
+        to: c.to,
+        client: {
+          id: c.client["id"],
+          rate,
+          mix: visits.mix,
+          source:
+            "The town's day (town.json) through the service's visits (services.json's day).",
+        },
+      })),
+    };
+  }
+
+  /** A design edit during a level: runs it with the level's traffic. */
+  function loadLevelDesign(next: Design): DesignReport {
+    const l = level!;
+    const before = l.design;
+    l.design = next;
+    if (l.run.phase === "won" || l.run.phase === "lost") {
+      // A change after the verdict starts over: build, then open again.
+      l.run = { ...briefing(), phase: "building" };
+      l.continued = false;
+    }
+    const open = l.run.phase === "open";
+    const offset = open ? daySeconds() : 0;
+    if (open) l.dayOffset = offset;
+    const report = runDesign(
+      levelTraffic(next, open ? offset : undefined),
+      l.run.phase !== "briefing",
+    );
+    l.ordersSafe = report.ordersSafe;
+    if (open) {
+      l.run = addEvent(l.run, {
+        second: offset,
+        kind: "rebuild",
+        text: designChange(before, next),
+      });
+    }
+    emit();
+    return report;
+  }
+
+  /** Opens the shop: the design on the floor from opening time, a fresh day. */
+  function openShop(): void {
+    const l = level;
+    if (l === null) throw new Error("No level loaded: call loadLevel");
+    if (l.design === null) throw new Error("Build something first");
+    l.run = openDay(`${l.rules.info.citizen.name} opened online orders.`);
+    l.dayOffset = 0;
+    l.continued = false;
+    const report = runDesign(levelTraffic(l.design, 0));
+    l.ordersSafe = report.ordersSafe;
+    emit();
+  }
+
   return {
     listScenarios: () => infos,
     loadScenario(id: string, options?: LoadOptions) {
+      level = null;
       reset(id, options?.scriptedEvents ?? true);
       emit();
     },
@@ -279,7 +441,21 @@ export function createController(deps: ControllerDeps): Controller {
       if (!finished()) tickOnce();
       emit();
     },
+    advance(ticks: number) {
+      current();
+      stopLoop();
+      for (let i = 0; i < ticks && !finished(); i++) tickOnce();
+      emit();
+    },
     restart() {
+      if (
+        level !== null &&
+        level.run.phase !== "briefing" &&
+        level.run.phase !== "building"
+      ) {
+        openShop();
+        return;
+      }
       if (design !== null) {
         const d = design;
         start(d.scenario, d.info, false);
@@ -297,33 +473,45 @@ export function createController(deps: ControllerDeps): Controller {
       return scenarioToDesign(json);
     },
     loadDesign(next: Design): DesignReport {
-      const { report, scenario } = designReport(next);
-      revision++;
-      const d = {
-        scenario,
-        info: {
-          id: DESIGN_ID,
-          name: next.name,
-          description: scenario.description,
-          durationSeconds: scenario.durationSeconds,
-          nodeCount: scenario.topology.nodes.length,
-          eventCount: 0,
-          map: dataCenterMap(scenario),
-          revision,
-        },
+      if (level !== null) return loadLevelDesign(next);
+      return runDesign(next);
+    },
+    getLevel: (id) => levelInfo(id),
+    loadLevel(id: string): Design {
+      const rules = levelRules(id);
+      const empty = newDesign(rules.info.service);
+      level = {
+        rules,
+        run: briefing(),
+        design: empty,
+        ordersSafe: false,
+        dayOffset: 0,
+        continued: false,
       };
-      // Each edit runs the design afresh, playing at the current speed.
-      start(d.scenario, d.info, false);
-      design = d;
-      startLoop();
+      runDesign(levelTraffic(empty), false);
+      stopLoop();
       emit();
-      return report;
+      return empty;
+    },
+    startBuilding() {
+      if (level === null) throw new Error("No level loaded: call loadLevel");
+      level.run = { ...level.run, phase: "building" };
+      if (level.design !== null) loadLevelDesign(level.design);
+      else emit();
+    },
+    openShop() {
+      openShop();
+    },
+    retryDay() {
+      openShop();
     },
     exportDesign: (next) => designToScenario(next),
+
     importDesign: (json) => scenarioToDesign(json),
     keepRunning() {
       current();
       keepRunning = true;
+      if (level !== null && level.run.result !== null) level.continued = true;
       startLoop();
       emit();
     },
@@ -331,6 +519,13 @@ export function createController(deps: ControllerDeps): Controller {
       const r = current();
       run = { ...r, sim: applyAction(r.sim, action) };
       log.push({ atTick: r.sim.tick, action });
+      if (level !== null && level.run.phase === "open") {
+        level.run = addEvent(level.run, {
+          second: daySeconds(),
+          kind: "action",
+          text: actionText(action),
+        });
+      }
       emit();
     },
     getActionLog: () => [...log],

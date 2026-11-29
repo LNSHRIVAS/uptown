@@ -1,0 +1,54 @@
+{
+  "clock": {
+    "dayStarts": {
+      "value": "07:00",
+      "reason": "The town's day in a level starts when the bakery opens its doors: Rosa's opening hour."
+    },
+    "dayEnds": {
+      "value": "21:00",
+      "reason": "And ends when the evening's last orders are in."
+    },
+    "townMinutesPerSecond": {
+      "value": 2,
+      "reason": "Game pacing, not a model number: one simulated second is two minutes on the town's clock, so a 14-hour day plays in 7 minutes at 1x. Only the clock is compressed. Request rates stay real req/s for that hour of the day, and every queue, wait and timeout runs in real simulated seconds."
+    }
+  },
+  "residents": {
+    "value": 40000,
+    "source": "Uptown is a small town: 40,000 residents is about the size of the smallest US 'small city' band in the Census Bureau's population size classes (25,000 to 49,999; US Census Bureau, City and Town Population Totals, https://www.census.gov/data/tables/time-series/demo/popest/2020s-total-cities-and-towns.html). Big enough for one shop's website to see tens of requests a second at its peak."
+  },
+  "routines": [
+    {
+      "id": "morning",
+      "name": "Quiet morning",
+      "from": "06:00",
+      "peak": "08:00",
+      "to": "10:30",
+      "reason": "Breakfast and the walk to work: a few people look up opening hours or order a loaf for later."
+    },
+    {
+      "id": "daytime",
+      "name": "Daytime",
+      "from": "07:00",
+      "peak": "13:00",
+      "to": "21:00",
+      "reason": "A thin background all day: people browsing when they have a moment."
+    },
+    {
+      "id": "lunch",
+      "name": "Lunch rush",
+      "from": "11:30",
+      "peak": "12:30",
+      "to": "14:00",
+      "reason": "Lunch breaks: everyone orders their sandwich at once. The window is a typical lunch break (11:30 to 14:00), peaking at its middle."
+    },
+    {
+      "id": "evening",
+      "name": "Evening",
+      "from": "17:00",
+      "peak": "18:30",
+      "to": "21:00",
+      "reason": "After work: tomorrow's bread and a look at what's left today."
+    }
+  ]
+}

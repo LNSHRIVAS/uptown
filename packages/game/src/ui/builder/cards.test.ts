@@ -14,6 +14,7 @@ const card = (more: Partial<CatalogCard>): CatalogCard => ({
   monthly: 24.82,
   perMillionRequests: null,
   requirements: [],
+  aloneHint: null,
   ...more,
 });
 

@@ -22,6 +22,7 @@ const api: SimWorkerApi = {
   pause: () => controller.pause(),
   setSpeed: (speed) => controller.setSpeed(speed),
   step: () => controller.step(),
+  advance: (ticks) => controller.advance(ticks),
   restart: () => controller.restart(),
   keepRunning: () => controller.keepRunning(),
   act: (action) => controller.act(action),
@@ -32,6 +33,11 @@ const api: SimWorkerApi = {
   loadDesign: (design) => controller.loadDesign(design),
   exportDesign: (design) => controller.exportDesign(design),
   importDesign: (json) => controller.importDesign(json),
+  getLevel: (id) => controller.getLevel(id),
+  loadLevel: (id) => controller.loadLevel(id),
+  startBuilding: () => controller.startBuilding(),
+  openShop: () => controller.openShop(),
+  retryDay: () => controller.retryDay(),
   subscribe: (onFrame) => controller.subscribe(onFrame),
 };
 

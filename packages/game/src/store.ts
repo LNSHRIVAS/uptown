@@ -6,6 +6,7 @@ import type { Quality } from "./scene/town/townTheme";
 import {
   connectSimWorker,
   frameListener,
+  type LevelInfo,
   type ScenarioInfo,
   type SimWorkerApi,
   type WorkerFrame,
@@ -42,6 +43,12 @@ interface UiState {
   /** Whether the opening hint was dismissed (or done: the player went inside). */
   readonly hintDone: boolean;
   readonly setHintDone: (done: boolean) => void;
+  /** The level being played (its request card), or null in the sandbox. */
+  readonly level: LevelInfo | null;
+  /** Whether the lesson book is open. */
+  readonly lessonBookOpen: boolean;
+  /** The phone call the player answered (its id), to show what was said. */
+  readonly answeredCall: number | null;
   /** The last error the worker reported (e.g. a refused action). */
   readonly error: string | null;
   readonly setError: (error: string | null) => void;
@@ -75,6 +82,9 @@ export const useUi = create<UiState>()((set) => ({
     window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   hintDone: false,
   setHintDone: (hintDone) => set({ hintDone }),
+  level: null,
+  lessonBookOpen: false,
+  answeredCall: null,
   error: null,
   setError: (error) => set({ error }),
 }));
@@ -90,9 +100,11 @@ if (typeof window !== "undefined") {
 /** The scene's views: the town, zooming in or out, or the data center inside. */
 export type View = "town" | "entering" | "datacenter" | "leaving";
 
-/** The opening scenario: the bakery's slow website, for the player to fix. */
-export const OPENING_SCENARIO = "missing-index";
+/** The level the game opens on. */
+export const OPENING_LEVEL = "rosa-bakery";
 
+/** The missing-index story, still in the picker. */
+export const OPENING_SCENARIO = "missing-index";
 let worker: Remote<SimWorkerApi> | null = null;
 
 /** The worker's API, started on first use. */
@@ -135,16 +147,19 @@ export function send(call: (api: Remote<SimWorkerApi>) => Promise<unknown>) {
 }
 
 /**
- * Loads the scenario list, then the opening state: the missing-index
- * scenario in the town view with its scripted events off (the player
- * makes the fix), playing.
+ * Loads a level: its request card over the town, an empty room for its
+ * service behind it, paused until the player starts building.
  */
+export async function startLevel(id: string = OPENING_LEVEL): Promise<void> {
+  const api = sim();
+  const level = await api.getLevel(id);
+  await api.loadLevel(id);
+  useUi.setState({ level, answeredCall: null });
+}
+
+/** Loads the scenario list, then the opening state: Level 1's request in the town. */
 export async function startUp(): Promise<void> {
   const scenarios = await sim().listScenarios();
   useUi.setState({ scenarios });
-  const opening =
-    scenarios.find((s) => s.id === OPENING_SCENARIO) ?? scenarios[0];
-  if (opening === undefined) return;
-  await sim().loadScenario(opening.id, { scriptedEvents: false });
-  await sim().play();
+  await startLevel(OPENING_LEVEL);
 }

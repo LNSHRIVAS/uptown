@@ -19,20 +19,58 @@ export interface Tile {
 }
 
 /**
- * The build room, in floor tiles: the door stands in the back-left wall
- * at DOOR_TILE, and pieces may stand anywhere inside the margin.
+ * The build room, in floor tiles. The door stands in the back-left wall
+ * (u = minU) at DOOR_TILE. The room is sized to what stands in it
+ * (buildRoom): small when empty, so the pieces read big, and growing as
+ * the player places pieces near its edges, always leaving room for one
+ * more piece beyond the furthest, up to `largest`.
  */
 export const BUILD_ROOM = {
-  /** The floor's tiles, from its back corner (u, v) to its front one. */
+  /** The wall with the door. */
   minU: -1,
-  maxU: 13,
-  minV: -5,
-  maxV: 5,
   /** Pieces keep this many tiles from the floor's edges. */
   margin: 1,
   /** Pieces keep at least this many tiles apart (and from the door). */
   spacing: 2,
+  /** Tiles of floor beyond the furthest piece on each open side. */
+  grow: 3,
+  /** The empty room: u from minU to maxU, v from −halfV to halfV. */
+  smallest: { maxU: 7, halfV: 3 },
+  /** The room never grows past this. */
+  largest: { maxU: 15, halfV: 7 },
 } as const;
+
+/** A build room's floor, in tiles: from its back corner (minU, minV) to its front one. */
+export interface Room {
+  readonly minU: number;
+  readonly maxU: number;
+  readonly minV: number;
+  readonly maxV: number;
+}
+
+/**
+ * The room for a design: the smallest room, grown to leave `grow` tiles
+ * beyond its pieces (but for `ignore`, a piece being moved), within the
+ * largest.
+ */
+export function buildRoom(design: Design | null, ignore?: string): Room {
+  const { minU, grow, smallest, largest } = BUILD_ROOM;
+  let maxU: number = smallest.maxU;
+  let minV: number = -smallest.halfV;
+  let maxV: number = smallest.halfV;
+  for (const p of design?.pieces ?? []) {
+    if (p.id === ignore) continue;
+    maxU = Math.max(maxU, p.tile.u + grow);
+    minV = Math.min(minV, p.tile.v - grow);
+    maxV = Math.max(maxV, p.tile.v + grow);
+  }
+  return {
+    minU,
+    maxU: Math.min(maxU, largest.maxU),
+    minV: Math.max(minV, -largest.halfV),
+    maxV: Math.min(maxV, largest.halfV),
+  };
+}
 
 /** Where the door's cables start: the tile corner just inside the door. */
 export const DOOR_TILE: Tile = { u: 0, v: 0 };
@@ -55,20 +93,20 @@ export function nextId(design: Design, kind: string): string {
   for (let n = 2; ; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`;
 }
 
-/** Whether a tile is on the floor, inside the margin. */
-export function onFloor(tile: Tile): boolean {
+/** Whether a tile is on a room's floor, inside the margin. */
+export function onFloor(tile: Tile, room: Room): boolean {
   const m = BUILD_ROOM.margin;
   return (
-    tile.u >= BUILD_ROOM.minU + m &&
-    tile.u <= BUILD_ROOM.maxU - m &&
-    tile.v >= BUILD_ROOM.minV + m &&
-    tile.v <= BUILD_ROOM.maxV - m
+    tile.u >= room.minU + m &&
+    tile.u <= room.maxU - m &&
+    tile.v >= room.minV + m &&
+    tile.v <= room.maxV - m
   );
 }
 
 /** Whether a piece may stand at a tile: on the floor, clear of the door and the other pieces. */
 export function isFree(design: Design, tile: Tile, ignore?: string): boolean {
-  if (!onFloor(tile)) return false;
+  if (!onFloor(tile, buildRoom(design, ignore))) return false;
   const near = (t: Tile) =>
     Math.max(Math.abs(t.u - tile.u), Math.abs(t.v - tile.v)) <
     BUILD_ROOM.spacing;
@@ -88,8 +126,9 @@ export function nearestFree(
   const at = { u: Math.round(tile.u), v: Math.round(tile.v) };
   let best: Tile | null = null;
   let bestD = Infinity;
-  for (let u = BUILD_ROOM.minU; u <= BUILD_ROOM.maxU; u++) {
-    for (let v = BUILD_ROOM.minV; v <= BUILD_ROOM.maxV; v++) {
+  const room = buildRoom(design, ignore);
+  for (let u = room.minU; u <= room.maxU; u++) {
+    for (let v = room.minV; v <= room.maxV; v++) {
       const t = { u, v };
       if (!isFree(design, t, ignore)) continue;
       const d = (u - at.u) ** 2 + (v - at.v) ** 2;

@@ -1,0 +1,155 @@
+{
+  "rosa-bakery": {
+    "id": "rosa-bakery",
+    "number": 1,
+    "title": "Rosa's bakery goes online",
+    "service": "bakery-orders",
+    "cards": "starter",
+    "citizen": {
+      "name": "Rosa",
+      "role": "Baker, Rosa's Bakery",
+      "portrait": "rosa"
+    },
+    "request": {
+      "greeting": "Hello neighbour!",
+      "body": [
+        "Half the town asks me if they can order online. So let's do it: menus, orders for pickup, the lot.",
+        "Two things matter to me."
+      ],
+      "signoff": "Rosa"
+    },
+    "needs": [
+      {
+        "id": "orders-safe",
+        "text": "Orders must never get lost",
+        "detail": "An order takes the payment, sets the loaves aside and records it: all three, or none.",
+        "requirement": "needsTransactions"
+      },
+      {
+        "id": "quick",
+        "text": "My regulars want it quick",
+        "detail": "Pages should load in under a second, even at lunch.",
+        "p99GoalMs": {
+          "value": 800,
+          "reason": "Under a second for nearly everyone: Nielsen's limit for keeping the user's flow of thought is 1 s (Jakob Nielsen, Response Times: The 3 Important Limits, 1993, https://www.nngroup.com/articles/response-times-3-important-limits/). 800 ms leaves room for the trip to the browser; it is also the town's heart icon line."
+        }
+      }
+    ],
+    "budgetPerMonth": {
+      "value": 250,
+      "reason": "Level design: enough for three small app servers and a small database ($205), with room for a cache, but not for a bigger database or a fifth server. Rosa's budget."
+    },
+    "win": {
+      "rushFrom": "11:30",
+      "until": "14:00",
+      "p99WithinShare": {
+        "value": 0.9,
+        "reason": "The p99 must be within the goal for 90% of the rush's seconds: a short blip is forgiven, a slow lunch is not."
+      },
+      "maxErrorShare": {
+        "value": 0.01,
+        "reason": "At most 1% of the rush's requests may fail: one customer in a hundred, the line a shop would notice."
+      }
+    },
+    "messages": {
+      "grumble": {
+        "overGoalSeconds": {
+          "value": 3,
+          "reason": "Citizens grumble once the p99 has been over the goal for 3 simulated seconds (6 town minutes): long enough that it is not noise."
+        },
+        "showSeconds": {
+          "value": 6,
+          "reason": "A grumble bubble stays up for 6 simulated seconds."
+        },
+        "cooldownSeconds": {
+          "value": 10,
+          "reason": "At most one new grumble bubble every 10 simulated seconds; grumbles in between are counted on the next one."
+        }
+      },
+      "chat": {
+        "overGoalSeconds": {
+          "value": 12,
+          "reason": "Rosa writes once the p99 has been over the goal for 12 simulated seconds (24 town minutes): her regulars have told her."
+        },
+        "errorShare": {
+          "value": 0.01,
+          "reason": "Or as soon as more than 1% of requests fail for 2 seconds in a row: an error page gets reported at once."
+        },
+        "errorSeconds": {
+          "value": 2,
+          "reason": "Two seconds of errors in a row, so a single tick's blip says nothing."
+        },
+        "cooldownSeconds": {
+          "value": 30,
+          "reason": "At most one chat message from Rosa every 30 simulated seconds (an hour on the town's clock); what happens in between is combined into the next."
+        }
+      },
+      "phone": {
+        "errorShare": {
+          "value": 0.05,
+          "reason": "Rosa calls when more than 5% of requests fail: one customer in twenty sees an error page."
+        },
+        "errorSeconds": {
+          "value": 4,
+          "reason": "For 4 simulated seconds in a row (8 town minutes)."
+        },
+        "timerSeconds": {
+          "value": 30,
+          "reason": "The player has 30 simulated seconds (an hour on the town clock) to bring errors down before Rosa closes online orders for the day."
+        },
+        "clearShare": {
+          "value": 0.01,
+          "reason": "The call is over once fewer than 1% of requests fail..."
+        },
+        "clearSeconds": {
+          "value": 5,
+          "reason": "...for 5 simulated seconds in a row."
+        }
+      },
+      "lines": {
+        "grumble": [
+          "Still loading…",
+          "Come on, come on…",
+          "My lunch break is ticking!",
+          "Is the bakery's site broken?"
+        ],
+        "slow": [
+          "My regulars say the website is slow today. They won't wait for long!",
+          "Mr. Okafor gave up ordering his rye. The page took forever.",
+          "People are standing at the counter with their phones, still waiting for the menu."
+        ],
+        "errors": [
+          "Some people get an error page when they order!",
+          "The site just showed someone an error. Is it the computers?",
+          "More error pages! People are ringing the shop instead."
+        ],
+        "lost": [
+          "A customer paid, but I have no order for her. Where did it go?",
+          "Another order vanished! I can't bake what I can't see."
+        ],
+        "recovered": [
+          "It's quick again. Thank you!",
+          "Orders are flowing nicely now."
+        ],
+        "phone": [
+          "Half the town can't order! The lunch crowd is giving up. Can you fix it before they all go to the supermarket?"
+        ],
+        "phoneResolved": [
+          "Phew, they're getting through again. Don't scare me like that!"
+        ],
+        "phoneMissed": [
+          "I've put a sign on the door: no online orders today. Let's try again tomorrow."
+        ]
+      }
+    },
+    "lessons": {
+      "won": "headroom",
+      "recovered": "queueing",
+      "saturation": "queueing",
+      "waiting-downstream": "sync-calls",
+      "database": "bottleneck",
+      "lost-orders": "transactions",
+      "over-budget": "right-sizing"
+    }
+  }
+}

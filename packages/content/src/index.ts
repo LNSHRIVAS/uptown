@@ -9,6 +9,9 @@ import cardsJson from "../data/cards.json";
 import servicesJson from "../data/services.json";
 import simJson from "../data/sim.json";
 import unlocksJson from "../data/unlocks.json";
+import townJson from "../data/town.json";
+import levelsJson from "../data/levels.json";
+import lessonsJson from "../data/lessons.json";
 
 /**
  * Where a default number comes from: a URL or a short citation
@@ -234,6 +237,10 @@ export interface ServiceDefaults {
   /** What the door on the data center floor is called. */
   readonly door: string;
   readonly description: string;
+  /** What its writes keep, in plain words ("the orders"). */
+  readonly records?: string;
+  /** How the town's day drives its traffic (levels), see ServiceDay. */
+  readonly day?: ServiceDay;
   readonly requirements: Partial<
     Record<
       "needsTransactions" | "needsJoins" | "needsStrongConsistency",
@@ -280,6 +287,12 @@ export interface CardDefaults {
   readonly strength: string;
   readonly weakness: string;
   readonly bestFor: string;
+  /**
+   * For a component that passes writes on (a cache-aside cache), what the
+   * card says instead of a ✗ per requirement: "Can't store {records} on
+   * its own", with {records} the service's records ("the orders").
+   */
+  readonly aloneHint?: string;
 }
 
 export const cardDefaults: {
@@ -297,3 +310,114 @@ export interface Unlocks {
 }
 
 export const unlocks: Unlocks = unlocksJson;
+
+/** A value with the reason it was chosen (level design, not a measured number). */
+export interface Reasoned<T> {
+  readonly value: T;
+  readonly reason: string;
+}
+
+/**
+ * How the town's day drives a service's traffic: the share of residents
+ * who visit it during each of the town's routines, and what a visit sends.
+ */
+export interface ServiceDay {
+  readonly requestsPerVisit: Sourced<number>;
+  readonly mix: Sourced<Partial<Record<"read" | "write" | "static", number>>>;
+  /** Share of residents visiting during each routine, by routine id. */
+  readonly visits: Readonly<Record<string, Explained<number>>>;
+}
+
+/**
+ * A routine of the town's day: residents' visits spread over [from, to],
+ * rising to a peak and falling again. Times are "HH:MM" on the town clock.
+ */
+export interface TownRoutine {
+  readonly id: string;
+  readonly name: string;
+  readonly from: string;
+  readonly peak: string;
+  readonly to: string;
+  readonly reason: string;
+}
+
+/** The town: its clock, residents and the routines of its day. */
+export interface TownDefaults {
+  readonly clock: {
+    readonly dayStarts: Explained<string>;
+    readonly dayEnds: Explained<string>;
+    readonly townMinutesPerSecond: Explained<number>;
+  };
+  readonly residents: Sourced<number>;
+  readonly routines: readonly TownRoutine[];
+}
+
+export const townDefaults: TownDefaults = townJson;
+
+/** A need of the level's citizen, in plain words. */
+export interface LevelNeed {
+  readonly id: string;
+  readonly text: string;
+  readonly detail: string;
+  /** The service requirement it stands for, if any. */
+  readonly requirement?:
+    "needsTransactions" | "needsJoins" | "needsStrongConsistency";
+  /** The p99 goal it stands for, if any, ms. */
+  readonly p99GoalMs?: Explained<number>;
+}
+
+/** Thresholds of one kind of message (all in simulated seconds or shares). */
+export type MessageRule = Readonly<Record<string, Explained<number>>>;
+
+/** A level: a citizen's request, what winning takes, and its messages. */
+export interface LevelDefaults {
+  readonly id: string;
+  readonly number: number;
+  readonly title: string;
+  /** The service it builds (services.json). */
+  readonly service: string;
+  /** The unlocks.json level whose cards it offers. */
+  readonly cards: string;
+  readonly citizen: {
+    readonly name: string;
+    readonly role: string;
+    readonly portrait: string;
+  };
+  readonly request: {
+    readonly greeting: string;
+    readonly body: readonly string[];
+    readonly signoff: string;
+  };
+  readonly needs: readonly LevelNeed[];
+  readonly budgetPerMonth: Explained<number>;
+  readonly win: {
+    readonly rushFrom: string;
+    readonly until: string;
+    readonly p99WithinShare: Explained<number>;
+    readonly maxErrorShare: Explained<number>;
+  };
+  readonly messages: {
+    readonly grumble: MessageRule;
+    readonly chat: MessageRule;
+    readonly phone: MessageRule;
+    readonly lines: Readonly<Record<string, readonly string[]>>;
+  };
+  /** The lesson for each kind of ending, by lesson id (lessons.json). */
+  readonly lessons: Readonly<Record<string, string>>;
+}
+
+export const levelDefaults: Readonly<Record<string, LevelDefaults>> =
+  levelsJson as Readonly<Record<string, LevelDefaults>>;
+
+/** A lesson card: a real concept, explained in plain words, with a source. */
+export interface LessonDefaults {
+  readonly id: string;
+  /** The real name of the concept. */
+  readonly concept: string;
+  readonly title: string;
+  readonly body: readonly string[];
+  readonly source: Source;
+}
+
+export const lessonDefaults: Readonly<Record<string, LessonDefaults>> =
+  lessonsJson;
