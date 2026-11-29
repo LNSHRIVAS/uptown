@@ -26,11 +26,17 @@ export interface QueueInput {
   readonly arrivalRate: number;
   /** c: parallel servers, instances × concurrency per instance. */
   readonly servers: number;
-  /** S: mean time one server takes per request, ms. */
+  /** S: mean time one server takes per request, ms, not counting sync calls. */
   readonly serviceTimeMs: number;
+  /**
+   * D: mean time a request spends in sync calls to downstreams, ms (0 when
+   * the node calls nothing). The thread is held for S_eff = S + D, and the
+   * timeout covers the wait plus D. Should not exceed timeoutMs.
+   */
+  readonly downstreamMs?: number;
   /** Most requests that can wait in the queue (not counting those in service). */
   readonly queueCapacity: number;
-  /** A request that waits longer than this fails, ms. */
+  /** A request whose wait plus downstream time passes this fails, ms. */
   readonly timeoutMs: number;
   /** Length of the tick, s. */
   readonly dtSeconds: number;
@@ -45,8 +51,14 @@ export interface QueueResult {
   readonly servedRate: number;
   /** Requests per second turned away because the queue was full. */
   readonly droppedRate: number;
-  /** Requests per second that waited past the timeout. */
+  /** Requests per second whose wait plus downstream time passed the timeout. */
   readonly timedOutRate: number;
+  /**
+   * The part of timedOutRate that failed mid-call (T − D < wait ≤ T): the
+   * caller gave up after making its sync calls, so the downstreams still
+   * do the work. 0 when D = 0.
+   */
+  readonly abandonedRate: number;
   /** droppedRate + timedOutRate. */
   readonly errorRate: number;
   /** ρ = λ / capacity. Can exceed 1. */
@@ -64,7 +76,9 @@ export interface QueueResult {
   readonly fifoWaitMs: number;
   /** The part of the wait from the current load's randomness, Sakasegawa Wq. Exponential. */
   readonly randomWaitMs: number;
-  /** W = S + Wq: mean response time, ms. */
+  /** S_eff = S + D: how long a request holds a server, ms. */
+  readonly effectiveServiceMs: number;
+  /** W = S_eff + Wq: mean response time, ms. */
   readonly responseMs: number;
   readonly p50Ms: number;
   readonly p99Ms: number;
@@ -152,7 +166,12 @@ export function serveQueue(input: QueueInput): QueueResult {
     dtSeconds,
     inSystem,
   } = input;
-  const capacity = (servers * MS_PER_SECOND) / serviceTimeMs;
+  const downstreamMs = input.downstreamMs ?? 0;
+  // The thread is busy for its own work plus the sync calls it waits on.
+  const effectiveServiceMs = serviceTimeMs + downstreamMs;
+  // What is left of the timeout for waiting in the queue once the calls are paid for.
+  const waitBudgetMs = Math.max(0, timeoutMs - downstreamMs);
+  const capacity = (servers * MS_PER_SECOND) / effectiveServiceMs;
   const utilization = arrivalRate / capacity;
 
   // Occupancy at effective utilization ρe, and what is left after a tick of
@@ -204,17 +223,27 @@ export function serveQueue(input: QueueInput): QueueResult {
   const randomWaitMs = Math.min(
     waitMs,
     headroomWaitMs,
-    sakasegawaWaitMs(Math.min(utilization, rho), servers, serviceTimeMs),
+    sakasegawaWaitMs(Math.min(utilization, rho), servers, effectiveServiceMs),
   );
   const fifoWaitMs = waitMs - randomWaitMs;
 
-  // Requests leaving now that waited longer than the timeout have failed:
-  // P(fifo + Exp(random) > T). For the steady state this is e^(−T/Wq).
-  let timedOutShare: number;
-  if (fifoWaitMs >= timeoutMs) timedOutShare = 1;
-  else if (randomWaitMs > 0)
-    timedOutShare = Math.exp(-(timeoutMs - fifoWaitMs) / randomWaitMs);
-  else timedOutShare = 0;
+  // Requests leaving now whose wait plus downstream time passes the timeout
+  // have failed: P(fifo + Exp(random) > T − D). For the steady state this is
+  // e^(−(T − D)/Wq). With D = 0 the timeout covers the wait alone.
+  //
+  // With D fixed, they split in two. Those that waited past T itself failed
+  // in the queue and never made their calls. The rest, T − D < wait ≤ T,
+  // failed mid-call: the caller gave up while the downstream still had the
+  // request, P(wait > T − D) − P(wait > T).
+  const waitExceeds = (limitMs: number) => {
+    if (fifoWaitMs >= limitMs) return 1;
+    if (randomWaitMs > 0)
+      return Math.exp(-(limitMs - fifoWaitMs) / randomWaitMs);
+    return 0;
+  };
+  const timedOutShare = waitExceeds(waitBudgetMs);
+  const midCallShare =
+    downstreamMs > 0 ? timedOutShare - waitExceeds(timeoutMs) : 0;
 
   const timedOutRate = outflowRate * timedOutShare;
   const droppedRate = dropped / dtSeconds;
@@ -223,6 +252,7 @@ export function serveQueue(input: QueueInput): QueueResult {
     servedRate: outflowRate - timedOutRate,
     droppedRate,
     timedOutRate,
+    abandonedRate: outflowRate * midCallShare,
     errorRate: droppedRate + timedOutRate,
     utilization,
     inSystem: nextInSystem,
@@ -230,20 +260,22 @@ export function serveQueue(input: QueueInput): QueueResult {
     waitMs,
     fifoWaitMs,
     randomWaitMs,
-    responseMs: serviceTimeMs + waitMs,
+    effectiveServiceMs,
+    responseMs: effectiveServiceMs + waitMs,
+    // Successful requests waited at most T − D, so they finish within T.
     p50Ms: latencyPercentileMs(
-      serviceTimeMs,
+      effectiveServiceMs,
       fifoWaitMs,
       randomWaitMs,
       0.5,
-      timeoutMs,
+      waitBudgetMs,
     ),
     p99Ms: latencyPercentileMs(
-      serviceTimeMs,
+      effectiveServiceMs,
       fifoWaitMs,
       randomWaitMs,
       0.99,
-      timeoutMs,
+      waitBudgetMs,
     ),
   };
 }

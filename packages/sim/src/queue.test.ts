@@ -410,3 +410,50 @@ describe("draining a backlog", () => {
     expect(last.queueDepth).toBeCloseTo(steadyQueueLength(0.2, 1), 6);
   });
 });
+
+describe("serveQueue with sync calls", () => {
+  const base = {
+    servers: 2,
+    serviceTimeMs: 20,
+    queueCapacity: 50,
+    timeoutMs: 400,
+    dtSeconds: 0.1,
+  };
+  // Run to the steady state at ρ ≈ 0.9 on S_eff = 20 + D.
+  const steady = (downstreamMs: number) => {
+    const arrivalRate = (0.9 * 2 * 1000) / (20 + downstreamMs);
+    let r = serveQueue({ ...base, arrivalRate, downstreamMs, inSystem: 0 });
+    for (let i = 0; i < 5_000; i++)
+      r = serveQueue({
+        ...base,
+        arrivalRate,
+        downstreamMs,
+        inSystem: r.inSystem,
+      });
+    return r;
+  };
+
+  it("splits timeouts: mid-call = P(wait > T − D) − P(wait > T)", () => {
+    const D = 100;
+    const r = steady(D);
+    expect(r.effectiveServiceMs).toBe(120);
+    const exceeds = (limit: number) =>
+      r.fifoWaitMs >= limit
+        ? 1
+        : Math.exp(-(limit - r.fifoWaitMs) / r.randomWaitMs);
+    const outflow = r.servedRate + r.timedOutRate;
+    expect(r.timedOutRate / outflow).toBeCloseTo(exceeds(400 - D), 9);
+    expect(r.abandonedRate / outflow).toBeCloseTo(
+      exceeds(400 - D) - exceeds(400),
+      9,
+    );
+    expect(r.abandonedRate).toBeGreaterThan(0);
+    expect(r.abandonedRate).toBeLessThan(r.timedOutRate);
+  });
+
+  it("with no downstream nothing fails mid-call", () => {
+    const r = steady(0);
+    expect(r.timedOutRate).toBeGreaterThan(0);
+    expect(r.abandonedRate).toBe(0);
+  });
+});

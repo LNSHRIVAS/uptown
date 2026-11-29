@@ -20,6 +20,33 @@ describe("parseScenario", () => {
     expect(scenario.clients[0]?.rate).toEqual({ kind: "constant", rps: 9 });
   });
 
+  it("reads an edge's mode, which defaults to sync", () => {
+    const scenario = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "app", component: "server" },
+        { id: "worker", component: "server" },
+        { id: "db", component: "server" },
+      ],
+      edges: [
+        { from: "app", to: "worker", mode: "async" },
+        { from: "app", to: "db" },
+      ],
+    });
+    expect(scenario.topology.edges[0]?.mode).toBe("async");
+    expect(scenario.topology.edges[1]?.mode).toBeUndefined();
+    expect(() =>
+      parseScenario({
+        ...ok,
+        nodes: [
+          { id: "app", component: "server" },
+          { id: "db", component: "server" },
+        ],
+        edges: [{ from: "app", to: "db", mode: "eventually" }],
+      }),
+    ).toThrow(/mode "eventually"/);
+  });
+
   it("names the field to fix in a malformed scenario", () => {
     const bad = (patch: object) => () => parseScenario({ ...ok, ...patch });
     expect(bad({ nodes: "app" })).toThrow(/nodes must be a list/);

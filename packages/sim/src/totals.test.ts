@@ -13,7 +13,9 @@ import type {
 const lb: ComponentSpec = {
   id: "lb",
   name: "Load balancer",
-  concurrencyPerInstance: 100, // 100,000 req/s: never queues here
+  // 10,000 connections at 1 ms: never queues here, even while it waits on a
+  // slow downstream (sync calls hold its threads, CLAUDE.md).
+  concurrencyPerInstance: 10_000,
   serviceTimeMs: 1,
   costPerInstanceHour: 0.25,
   queueCapacity: 1_000,
@@ -22,7 +24,9 @@ const lb: ComponentSpec = {
 const app: ComponentSpec = {
   id: "app",
   name: "App server",
-  concurrencyPerInstance: 2, // 2 × 1000 / 20 ms = 100 req/s
+  // Threads stay busy while the app waits on the db (sync calls), so 16 of
+  // them at 20 ms + the db's response keep it well clear of saturation.
+  concurrencyPerInstance: 16,
   serviceTimeMs: 20,
   costPerInstanceHour: 0.5,
   queueCapacity: 50,
@@ -32,6 +36,7 @@ const db: ComponentSpec = {
   ...app,
   id: "db",
   name: "Database",
+  concurrencyPerInstance: 2,
   serviceTimeMs: 50, // 2 × 1000 / 50 ms = 40 req/s
 };
 
@@ -64,11 +69,15 @@ describe("system totals", () => {
     ],
   };
 
-  it("end-to-end p50 and p99 are the sums of each node's p50 and p99 along the path", () => {
+  it("end-to-end p50 and p99 are the sums of each node's own p50 and p99 along the path", () => {
     const s = settled(chain, [{ to: "lb", rates: { read: 30 } }]);
     const ids = ["lb", "app", "db"];
-    const p50 = ids.reduce((sum, id) => sum + nodeMetrics(s, id).p50Ms, 0);
-    const p99 = ids.reduce((sum, id) => sum + nodeMetrics(s, id).p99Ms, 0);
+    // A node's p50/p99 include the time it waits on sync calls (D); the
+    // path counts that time once, at the downstream that spends it.
+    const own = (id: string, p: "p50Ms" | "p99Ms") =>
+      nodeMetrics(s, id)[p] - nodeMetrics(s, id).downstreamMs;
+    const p50 = ids.reduce((sum, id) => sum + own(id, "p50Ms"), 0);
+    const p99 = ids.reduce((sum, id) => sum + own(id, "p99Ms"), 0);
     expect(s.totals.p50Ms).toBeCloseTo(p50, 9);
     expect(s.totals.p99Ms).toBeCloseTo(p99, 9);
     // At 30% / 75% load the path costs at least the sum of service times.
@@ -92,16 +101,22 @@ describe("system totals", () => {
     const s = settled(t, [{ to: "lb", rates: { read: 20, static: 60 } }]);
     const lbM = nodeMetrics(s, "lb");
     const dbM = nodeMetrics(s, "db");
-    const fastPath = lbM.p50Ms;
-    const slowPath = lbM.p50Ms + dbM.p50Ms;
+    const lbOwn50 = lbM.p50Ms - lbM.downstreamMs;
+    const lbOwn99 = lbM.p99Ms - lbM.downstreamMs;
+    const fastPath = lbOwn50;
+    const slowPath = lbOwn50 + dbM.p50Ms;
     expect(s.totals.p50Ms).toBeCloseTo((60 * fastPath + 20 * slowPath) / 80, 6);
-    expect(s.totals.p99Ms).toBeCloseTo(lbM.p99Ms + dbM.p99Ms, 6);
+    expect(s.totals.p99Ms).toBeCloseTo(lbOwn99 + dbM.p99Ms, 6);
   });
 
   it("reports throughput, error rate and error fraction end to end", () => {
     // 100 req/s into a db that serves 40: once its queue is full, ~60 fail.
+    // The lb is as patient as the db, so the failures all happen at the db.
     const t: Topology = {
-      nodes: [node("lb", lb), node("db", { ...db, timeoutMs: 60_000 })],
+      nodes: [
+        node("lb", { ...lb, timeoutMs: 60_000 }),
+        node("db", { ...db, timeoutMs: 60_000 }),
+      ],
       edges: [{ from: "lb", to: "db" }],
     };
     const s = settled(t, [{ to: "lb", rates: { write: 100 } }]);

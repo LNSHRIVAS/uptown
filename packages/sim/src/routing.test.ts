@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSim, run } from "./engine";
-import { routeServed } from "./routing";
+import { callShares, routeServed } from "./routing";
 import type { ComponentSpec, Edge, NodeInstance, Snapshot } from "./types";
 
 const mix = (read = 0, write = 0, statics = 0) => ({
@@ -119,5 +119,27 @@ describe("routing through the engine", () => {
     expect(app.errorRate).toBeGreaterThan(39);
     expect(arrival(last, "db")).toBeCloseTo(app.servedRate, 6);
     expect(arrival(last, "db")).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("callShares", () => {
+  const traffic = mix(60, 20, 20);
+
+  it("gives each edge the share of requests that call it, split like routeServed", () => {
+    const edges: Edge[] = [
+      { from: "app", to: "db", filter: "write" },
+      { from: "app", to: "cacheA", filter: "read" },
+      { from: "app", to: "cacheB", filter: "read" },
+    ];
+    // Writes (20%) all call db; reads (60%) split across two caches; statics call nothing.
+    const shares = callShares(traffic, edges);
+    expect(shares[0]).toBeCloseTo(0.2, 12);
+    expect(shares[1]).toBeCloseTo(0.3, 12);
+    expect(shares[2]).toBeCloseTo(0.3, 12);
+  });
+
+  it("is all zero for an empty mix or no edges", () => {
+    expect(callShares(mix(), [{ from: "a", to: "b" }])).toEqual([0]);
+    expect(callShares(traffic, [])).toEqual([]);
   });
 });

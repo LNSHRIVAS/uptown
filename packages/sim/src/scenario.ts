@@ -53,12 +53,16 @@ export function parseScenario(json: unknown): Scenario {
   const edges = array(root["edges"] ?? [], "edges").map((raw, i): Edge => {
     const e = record(raw, `edges[${i}]`);
     const filter = e["filter"];
+    const mode = e["mode"];
     return {
       from: string(e["from"], `edges[${i}].from`),
       to: string(e["to"], `edges[${i}].to`),
       ...(filter === undefined
         ? {}
         : { filter: string(filter, `edges[${i}].filter`) as Edge["filter"] }),
+      ...(mode === undefined
+        ? {}
+        : { mode: string(mode, `edges[${i}].mode`) as Edge["mode"] }),
     };
   });
   const clients = array(root["clients"], "clients").map((raw, i): Client => {

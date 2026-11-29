@@ -17,6 +17,16 @@ export const REQUEST_TYPES: readonly RequestType[] = Object.freeze([
 /** Which requests an edge carries: one request type, or all of them. */
 export type EdgeFilter = RequestType | "all";
 
+/**
+ * How a caller waits for an edge's downstream. "sync" (the default) holds the
+ * caller's thread until the downstream answers, so the downstream's response
+ * time adds to the caller's effective service time and its failures fail the
+ * caller's request. "async" is fire and forget: the caller does not wait.
+ */
+export type EdgeMode = "sync" | "async";
+
+export const EDGE_MODES: readonly EdgeMode[] = Object.freeze(["sync", "async"]);
+
 /** A rate for each request type, in req/s. */
 export type TrafficMix = Readonly<Record<RequestType, number>>;
 
@@ -64,6 +74,8 @@ export interface Edge {
   readonly from: string;
   readonly to: string;
   readonly filter?: EdgeFilter;
+  /** Whether the caller waits for this call. Defaults to "sync". */
+  readonly mode?: EdgeMode;
 }
 
 /** Traffic arriving from outside the data center (the town) at a node. */
@@ -112,34 +124,81 @@ export interface Sim {
    * makes load build up and drain over time instead of jumping.
    */
   readonly queues: Readonly<Record<string, TrafficMix>>;
+  /**
+   * Abandoned requests at each node (waiting or in service), by request
+   * type, keyed by node id: their caller already gave up mid-call and
+   * counted them as errors, but this node still works on them. Kept apart
+   * from `queues`, which holds the live requests, so the books balance:
+   * offered = throughput + errors + change in the live requests in queues.
+   */
+  readonly abandoned: Readonly<Record<string, TrafficMix>>;
+  /**
+   * R: the mean time a sync call to each node held its caller during the
+   * last tick, ms, keyed by node id. Callers read it on the next tick (the
+   * one-tick lag, see CLAUDE.md), because topological order serves them
+   * before their downstreams. Starts at each node's own service time.
+   */
+  readonly responseMs: Readonly<Record<string, number>>;
 }
 
 /** One node's metrics for one tick. */
 export interface NodeMetrics {
   readonly nodeId: string;
-  /** λ: total inbound rate, req/s. */
+  /** λ: total inbound rate, req/s, abandoned load included. */
   readonly arrivalRate: number;
-  /** Rate completed and forwarded downstream, req/s. */
+  /** Rate of live requests completed in time and forwarded downstream, req/s. */
   readonly servedRate: number;
-  /** Rate that failed at this node (dropped or timed out), req/s. */
+  /**
+   * Rate of live requests that failed at this node, req/s: dropped, timed
+   * out in the queue, or timed out mid-call (the node gave up while its
+   * sync calls were still running; those calls go on as abandoned load).
+   */
   readonly errorRate: number;
-  /** ρ = λ / capacity. Can exceed 1 when overloaded. */
+  /**
+   * Rate of abandoned requests this node's servers worked on (served or
+   * timed out), req/s: work for requests whose caller already gave up.
+   * It uses capacity like any other request but is never throughput.
+   */
+  readonly wastedRate: number;
+  /**
+   * Rate of this node's sync calls that failed further downstream, req/s.
+   * Those requests fail for this node's callers too, but the system totals
+   * count each failure once, at the node where it happened.
+   */
+  readonly downstreamErrorRate: number;
+  /** ρ = λ / capacity, with capacity = c × 1000 / S_eff. Can exceed 1 when overloaded. */
   readonly utilization: number;
   /** Requests waiting (not in service) in this node's queue. Never above queueCapacity. */
   readonly queueDepth: number;
-  /** Median response time, ms. */
+  /** Median response time, ms, including the time spent in sync calls (S_eff). */
   readonly p50Ms: number;
-  /** 99th percentile response time, ms. */
+  /** 99th percentile response time, ms, including the time spent in sync calls (S_eff). */
   readonly p99Ms: number;
   /** Running cost of this node's instances, per hour. */
   readonly costPerHour: number;
+  /**
+   * D: mean time a request here spends waiting on sync calls, ms. Weighted
+   * by the share of requests calling each edge, from the downstreams'
+   * response times on the previous tick, capped at this node's timeout.
+   */
+  readonly downstreamMs: number;
+  /** S_eff = S + D: how long a request holds one of this node's threads, ms. */
+  readonly effectiveServiceMs: number;
+  /**
+   * R: mean time a sync call to this node holds its caller, ms: the share of
+   * calls not dropped (drops fail fast) × (S_eff + mean wait, capped at the
+   * timeout).
+   */
+  readonly responseMs: number;
 }
 
 /**
  * System-wide totals for one tick.
  *
  * End-to-end latency is a simplification: a path's p50 (p99) is the sum of
- * the p50s (p99s) of the nodes along it. Real tails rarely line up on every
+ * the p50s (p99s) of the nodes along it, each node's own part (its p50 or
+ * p99 minus the downstreamMs it spends in sync calls, which the downstream
+ * nodes on the path add themselves). Real tails rarely line up on every
  * hop, so summing percentiles overstates the true end-to-end percentile (it
  * is conservative). Where traffic takes several paths, p50 is the
  * traffic-weighted mean over the paths that complete requests and p99 is the

@@ -113,6 +113,20 @@ describe("validateTopology", () => {
     expect(() => validateTopology(t)).toThrow(/filter "delete"/);
   });
 
+  it("rejects an unknown edge mode", () => {
+    const t: Topology = {
+      nodes: [node("a"), node("b")],
+      edges: [{ from: "a", to: "b", mode: "later" as never }],
+    };
+    expect(() => validateTopology(t)).toThrow(/mode "later"/);
+    expect(() =>
+      validateTopology({
+        ...t,
+        edges: [{ from: "a", to: "b", mode: "async" }],
+      }),
+    ).not.toThrow();
+  });
+
   it("rejects instance counts that are not positive integers", () => {
     for (const bad of [0, -1, 1.5, Number.NaN]) {
       const t: Topology = { nodes: [node("a", bad)], edges: [] };
