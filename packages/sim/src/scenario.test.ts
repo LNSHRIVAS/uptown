@@ -28,6 +28,39 @@ describe("parseScenario", () => {
     expect(scenario.clients[0]?.rate).toEqual({ kind: "constant", rps: 9 });
   });
 
+  it("reads each node's optional position for the view, and the sim ignores it", () => {
+    const placed = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "app", component: "server", position: { x: 2, y: 0.5 } },
+        { id: "spare", component: "server" },
+      ],
+      clients: [{ ...ok.clients[0], to: "app" }],
+    });
+    expect(placed.positions).toEqual({ app: { x: 2, y: 0.5 } });
+    const plain = parseScenario({
+      ...ok,
+      nodes: [
+        { id: "app", component: "server" },
+        { id: "spare", component: "server" },
+      ],
+      clients: [{ ...ok.clients[0], to: "app" }],
+    });
+    expect(plain.positions).toEqual({});
+    expect(placed.topology).toEqual(plain.topology);
+  });
+
+  it("rejects a position without finite x and y", () => {
+    const at = (position: unknown) => () =>
+      parseScenario({
+        ...ok,
+        nodes: [{ id: "app", component: "server", position }],
+      });
+    expect(at({ x: 1 })).toThrow(/nodes\[0\]\.position\.y must be a number/);
+    expect(at([1, 2])).toThrow(/nodes\[0\]\.position must be an object/);
+    expect(at({ x: 1, y: Infinity })).toThrow(/finite/);
+  });
+
   it("reads a node's dropStaleRequests, which defaults to the component's (off)", () => {
     const scenario = parseScenario({
       ...ok,
