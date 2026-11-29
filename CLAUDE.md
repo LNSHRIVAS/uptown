@@ -61,6 +61,16 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   R_cache ≈ S_cache + that. The hit rate is a plain input for now (a
   sourced default and range in the cache's content); later it will follow
   from the working set and TTL. The same split applies to abandoned load.
+- **Cache-aside**: a node whose spec has `aside` (the cache) does only its
+  own lookup. What it forwards (misses, writes) is really its caller's own
+  call to the database, so it holds none of the cache's slots and is not
+  subject to the cache's timeout: the cache's D and inCall are 0 and its
+  utilization is its lookups alone. The wait is charged to the caller: the
+  cache's R adds the forwards' wait, Σ_sync f_e × R_to(e) (uncapped), so
+  the app's D still includes miss share × R_db, its thread is held for it
+  and its own timeout applies. The topology stays app → cache → db so the
+  town can draw it. Without `aside` a node is a sync caller itself
+  (read-through).
 - **Unhealthy nodes**: a node is down when flagged `down` or run with 0
   instances (`setNodeDown(sim, id, down)` changes it during a run, scenario
   `events` too). A down node serves nothing: requests reaching it fail at
@@ -227,6 +237,16 @@ pnpm monorepo, TypeScript everywhere, Vite for the app.
   did not change it. None of the shipped scenarios shows it. Possible
   fixes: model the downstream time as random (smooths the timeout cliff)
   or damp R.
+
+- **Timeouts see only the mean downstream time.** A node checks its
+  timeout against D, the *mean* over all of its calls, so a slow path can
+  hide behind fast ones. Behind a cache, misses wait on the database while
+  hits answer in under a millisecond. In a read-through probe, before
+  cache-aside (app → cache → db with S = 300 ms, c = 2, at 20 reads +
+  5 writes per second), misses waited ~2.9 s against the cache's 1 s
+  timeout yet still "succeeded", because the mean is ~0.75 s. With cache-aside the same holds at the app, against its own
+  timeout. Possible fix: carry D per outcome or per path (hit, miss) and
+  apply the timeout to each.
 
 ## Hard rules
 
